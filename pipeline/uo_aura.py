@@ -26,6 +26,9 @@ SEG = 120                  # segments along the ribbon
 PULSES = 3                 # bright dashes on the ribbon; they travel from the bottom to the top (outside the dashes the ribbon has no width)
 RISE = 0.04                # dash periods per UO frame (the real value is a whole number of periods per action: seamless loop)
 SPIN_DEG = 10.0            # deg per UO frame the whole spiral turns (a whole number of turns per action, at least one)
+SLOW_DEG = 10.0            # deg per UO frame in actions that are played once (attacks, spells, hits, falls, fidgets, bow...): slow, no loop to close
+SLOW_RISE = 0.025          # dash periods per UO frame in those actions
+LOOPING = {0, 1, 2, 3, 4, 7, 8, 15, 23, 24, 25}   # actions that repeat (walk, run, stand, combat idle, advance, mounted): a whole number of turns per action, so no jump at the repeat
 IDLE_FRAMES = 24           # one-frame actions (stand, combat idle, mounted stand) are rendered with this many frames, pose held, so the aura keeps moving while the character stands
 COLOR_CORE = (0.45, 0.75, 1.0)       # brightest part of a dash
 COLOR_EDGE = (0.04, 0.2, 0.8)        # its tail
@@ -129,13 +132,17 @@ def spin(scene, *_):
     if n == 1:
         n = max(1, IDLE_FRAMES)
     period = 360.0 / AURA_STRANDS
-    k = max(1, round(n * SPIN_DEG / period))                           # whole turns per action: seamless loop
-    kp = max(1, round(n * RISE))                                       # whole dash periods per action
     i = (scene.frame_current - 1) / 3.0                                # STEP of render_uo_layer.py
-    P = _geometry(-math.radians(k * period * i / n), kp * i / n)      # the spiral turns so that its pattern climbs
+    if int(rig.animation_data.action.get("uo_action", -1)) in LOOPING:
+        k = max(1, round(n * SPIN_DEG / period))                       # whole turns per action: seamless loop
+        kp = max(1, round(n * RISE))                                   # whole dash periods per action
+        deg, rise = k * period * i / n, kp * i / n
+    else:                                                              # played once: constant slow speed, no repeat to close
+        deg, rise = SLOW_DEG * i, SLOW_RISE * i
+    P = _geometry(-math.radians(deg), rise)                            # the spiral turns so that its pattern climbs
     me = o.data
     me.vertices.foreach_set("co", [c for p in P for c in p])
-    cols = _colors(kp * i / n)
+    cols = _colors(rise)
     vi = [0] * len(me.loops); me.loops.foreach_get("vertex_index", vi)
     flat = []
     for v in vi:
