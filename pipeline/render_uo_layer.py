@@ -36,6 +36,8 @@ CONTRAST = 1.0                     # per item (scene "uo_contrast", e.g. 1.6): a
                                    # lights (luminance spread in the sleeves 54, ours 31: the sleeves and hands of a smooth shell read thicker than the original's); 1.8 = 52, 1.5 = 45. 1 = off. Not the light: the body and
                                    # the other items are untouched
 CONTRAST_PIVOT = 0.49              # 0..1: the grey that stays (scene "uo_contrast_pivot"; 0.49 = 125/255, about the median of a grey robe)
+IDLE_FRAMES = 0                    # per item (scene "uo_idle_frames", e.g. 12): one-frame actions (stand, combat idle, mounted stand) are rendered with this many frames, the pose held, so an animated
+                                   # effect (the spiral aura) keeps moving while the character stands. 0 = the UO frame count. The client has to play the extra frames of that layer (not checked)
 EDGE_FLOOR = 0                     # 0-255: the 1-px outline of an item is never darker than this per channel (0 = off); a black item (leather, a black hilt) got a pure black rim,
                                    # which the client draws as a hard hole-like line; scene property uo_edge_floor (24 = a soft dark grey)
 OUT_DIR = "//uo_render/"           # PNG output root (vdtool 'canvas' layout + meta.json)
@@ -121,6 +123,7 @@ EDGE_SMOOTH = int(sc.get("uo_edge_smooth", EDGE_SMOOTH))
 CLOTH_LIE = float(sc.get("uo_cloth_lie", CLOTH_LIE))   # uo_make_item.py "tune": {"scene": {"uo_hide_erode": 1}}
 SAMPLES = int(sc.get("uo_samples", SAMPLES))            # an item that wants a cleaner render than the default (1024: gloss of metal, dark leather)
 EDGE_FLOOR = int(sc.get("uo_edge_floor", EDGE_FLOOR))
+IDLE_FRAMES = int(sc.get("uo_idle_frames", IDLE_FRAMES))
 SHADE_BODY = float(sc.get("uo_shade_body", SHADE_BODY)); SHADE_SLEEVE = float(sc.get("uo_shade_sleeve", SHADE_SLEEVE)); SHADE_WIDTH = float(sc.get("uo_shade_width", SHADE_WIDTH))
 CONTRAST = float(sc.get("uo_contrast", CONTRAST)); CONTRAST_PIVOT = float(sc.get("uo_contrast_pivot", CONTRAST_PIVOT))
 OUTLINE_AUTO = LAYER == "clothing" and OUTLINE_TARGET > 0 and sc.get("uo_outline") is None
@@ -1066,7 +1069,13 @@ if os.path.exists(os.path.join(root, "STOP")):
 blocks, meta_blocks = {}, []
 acts = sorted([a for a in bpy.data.actions if "uo_action" in a], key=lambda a: int(a["uo_action"]))
 todo = [a for a in acts if not ONLY or a.name in ONLY]
-total_frames = sum(int(a["uo_frames"]) * 5 for a in todo)
+def nframes(act):
+    """frames rendered for an action: the UO frame count, or IDLE_FRAMES for a one-frame action (stand, combat idle) when it is set"""
+    n = int(act["uo_frames"])
+    return IDLE_FRAMES if n == 1 and IDLE_FRAMES > 1 else n
+
+
+total_frames = sum(nframes(a) * 5 for a in todo)
 view_prefs = bpy.context.preferences.view
 render_display = view_prefs.render_display_type
 
@@ -1087,26 +1096,27 @@ def frame_job():
                 fdir = os.path.join(root, "frames", act.name, "dir%d" % d)
                 os.makedirs(fdir, exist_ok=True)
                 frames, meta_frames = [], []
-                for i in range(int(act["uo_frames"])):
+                for i in range(nframes(act)):
+                    ic = min(i, int(act["uo_frames"]) - 1)          # original frame / pose-dependent caches: extra idle frames repeat the last real frame
                     if os.path.exists(os.path.join(root, "STOP")):      # create an empty file named STOP to cancel
                         raise KeyboardInterrupt("STOP file found in " + root)
-                    set_tile(a, i, d)
+                    set_tile(a, ic, d)
                     sc.frame_set(1 + i * STEP)
                     if (BODY_GAP > 0 or HAS_CLOTH) and LAYER != "body":
-                        body_fix(a, i)
+                        body_fix(a, ic)
                     if LAYER != "body":
-                        flail_fix(a, i)
-                    orig = original(a, i, d) if EXACT_ANY else None
+                        flail_fix(a, ic)
+                    orig = original(a, ic, d) if EXACT_ANY else None
                     orig_m = orig[..., 3] > 0 if orig is not None else None
                     if LAYER == "body" and EXACT_BODY and orig is not None:
                         rgba = orig                                    # the original UO body frame, pixel for pixel
                     elif LAYER == "clothing" and HOLDOUT_MARGIN > 0:
-                        free = render_frame(a, i, d, "hidden")
+                        free = render_frame(a, ic, d, "hidden")
                         hold, cov = body_occlusion(free, HOLDOUT_MARGIN)
                         px = exact_clothing(hold, free, orig_m, cov) if (EXACT_BODY and orig is not None) else hold
                         if FILL_HOLES > 0:
                             px = fill_small_holes(px, free, FILL_HOLES)
-                        lab = region_labels(a, i, d) if (INNER_LINE > 0 or SHADE_SLEEVE > 0) else None
+                        lab = region_labels(a, ic, d) if (INNER_LINE > 0 or SHADE_SLEEVE > 0) else None
                         if INNER_LINE > 0 and lab is not None:
                             px = inner_line(px, lab, INNER_LINE)
                         if SHADE_BODY > 0 or SHADE_SLEEVE > 0:
@@ -1119,14 +1129,14 @@ def frame_job():
                         if MIN_PIECE > 0:
                             rgba = drop_small_pieces(rgba, MIN_PIECE)
                     elif LAYER == "clothing":
-                        px = render_frame(a, i, d, "holdout")
+                        px = render_frame(a, ic, d, "holdout")
                         if EXACT_BODY and orig is not None:
-                            px = exact_clothing(px, render_frame(a, i, d, "hidden"), orig_m, body_coverage())
+                            px = exact_clothing(px, render_frame(a, ic, d, "hidden"), orig_m, body_coverage())
                         rgba = uo_post(px)
                         if MIN_PIECE > 0:
                             rgba = drop_small_pieces(rgba, MIN_PIECE)
                     else:
-                        px = render_frame(a, i, d, "visible")
+                        px = render_frame(a, ic, d, "visible")
                         rgba = uo_post(px, keep=orig_m if (EXACT_COLORS and orig_m is not None) else None)
                     h, w = rgba.shape[:2]
                     frames.append(rgba)
@@ -1172,7 +1182,7 @@ def finish():
             if (a, d) in blocks:
                 continue
             fdir = os.path.join(root, "frames", act.name, "dir%d" % d)
-            files = ["%02d.png" % i for i in range(int(act["uo_frames"]))]
+            files = ["%02d.png" % i for i in range(nframes(act))]
             if not all(os.path.exists(os.path.join(fdir, f)) for f in files):
                 continue
             frames = []
