@@ -3,12 +3,12 @@
     python run_render_headless.py ../model/UO_Body_0x190.blend OUT --pre uo_aura.py ONLY='["04_stand"]' LAYER='"clothing"'
     (or exec this file in the .blend and call build_aura(); uo_make_item.py is not needed: the aura is procedural)
 
-What it makes: AURA_STRANDS helical ribbons that wind round the body (radius AURA_R, height 0..AURA_H, AURA_TURNS turns over the height) plus
-small sparks on them. The helix is skinned to the spine chain (pelvis, spine, chest, neck, head by height), so it follows the pose: it leans, crouches and falls with the body. Because it is real 3D, the renderer
+What it makes: a thin helical ribbon that winds round the body (radius AURA_R, height 0..AURA_H, AURA_TURNS turns over the height), with PULSES bright dashes that
+run up it from the bottom to the top (between them the ribbon has no width). The shirt of the base .blend is hidden. The helix is skinned to the spine chain (pelvis, spine, chest, neck, head by height), so it follows the pose: it leans, crouches and falls with the body. Because it is real 3D, the renderer
 puts the front half of the spiral over the body and hides the back half behind the body (EXACT_BODY uses the original outline).
 
-Animation: a frame handler rewrites the rest-pose vertices turned about the body axis by about SPIN_DEG per UO frame (constant speed, a whole number of strand periods per
-action, so every action loops seamlessly). One-frame actions (stand, combat idle) get IDLE_FRAMES frames (scene uo_idle_frames, render_uo_layer.py) so the spiral never stops. The phase is a function of the UO frame index
+Animation: a frame handler rewrites the rest-pose vertices and colours: the spiral turns about the body axis (a whole number of turns per action) and the dashes run up
+(a whole number of periods per action), so every action loops seamlessly. One-frame actions (stand, combat idle) get IDLE_FRAMES frames (scene uo_idle_frames, render_uo_layer.py) so the spiral never stops. The phase is a function of the UO frame index
 (scene frame = 1 + i x STEP), not of time.
 
 UO frames have a 1-bit mask (no soft alpha): the glow is made of opaque pixels, brightness falls to the ends of a ribbon (colour only), and
@@ -17,42 +17,40 @@ the scene gets "uo_outline" 1.0 (no dark 1-px rim, which would turn a light ribb
 import bpy, bmesh, math
 from mathutils import Vector
 
-AURA_STRANDS = 2           # ribbons wound round the body (phase shifted by 360/N deg)
-AURA_R = 0.40              # m, radius of the spiral (the body is ~0.25 m wide at the chest, the arms hang out to 0.3)
-AURA_H = 1.9               # m, height of the spiral
-AURA_TURNS = 1.6           # turns of one ribbon over AURA_H
-AURA_W = 0.10              # m, width of a ribbon along Z (3.6 px)
-SEG = 96                   # segments along a ribbon
-SPARKS = 9                 # sparks per strand (small blobs beside the ribbon)
-SPIN_DEG = 30.0            # deg per UO frame: constant speed in every action (the loop closes on a whole number of strand periods, so the real speed is 25-36 deg)
-IDLE_FRAMES = 12           # one-frame actions (stand, combat idle, mounted stand) are rendered with this many frames, pose held, so the spiral spins while the character stands
-COLOR_CORE = (0.55, 0.85, 1.0)       # brightest part (centre of the ribbon)
-COLOR_EDGE = (0.05, 0.25, 0.95)      # the fade towards both ends
+AURA_STRANDS = 1           # ribbons wound round the body
+AURA_R = 0.62              # m, radius of the spiral: wide, well off the body (the chest is ~0.25 m wide, the hanging arms reach 0.3, weapons more)
+AURA_H = 1.95              # m, height of the spiral
+AURA_TURNS = 1.25          # turns of the ribbon over AURA_H
+AURA_W = 0.045             # m, width of the ribbon along Z at its fullest (1.6 px): thin, subtle
+SEG = 120                  # segments along the ribbon
+PULSES = 3                 # bright dashes on the ribbon; they travel from the bottom to the top (outside the dashes the ribbon has no width)
+RISE = 0.10                # dash periods per UO frame (the real value is a whole number of periods per action: seamless loop)
+SPIN_DEG = 15.0            # deg per UO frame the whole spiral turns (a whole number of turns per action, at least one)
+IDLE_FRAMES = 12           # one-frame actions (stand, combat idle, mounted stand) are rendered with this many frames, pose held, so the aura keeps moving while the character stands
+COLOR_CORE = (0.45, 0.75, 1.0)       # brightest part of a dash
+COLOR_EDGE = (0.04, 0.2, 0.8)        # its tail
 NAME = "UO_Aura"
 
 
-def _geometry(phase):
-    """vertex positions (rest pose) of the ribbons and sparks for a spin phase in rad; the topology never changes"""
+def _intensity(t, r):
+    """0..1 along the ribbon (t = 0 bottom, 1 top) for the dash phase r (periods): PULSES dashes with a bright head and a fading tail, peaks move up as r grows"""
+    u = (t * PULSES - r) % 1.0                                            # 0 = head of a dash, the tail follows below it (u grows downwards)
+    tail = max(0.0, 1.0 - u / 0.9)
+    return (tail ** 1.2) * math.sin(math.pi * t) ** 0.6
+
+
+def _geometry(phase, r=0.0):
+    """vertex positions (rest pose) of the ribbon for a spin phase (rad) and a dash phase r; the topology never changes. Width goes to 0 between the dashes"""
     P = []
-    rng = [(i * 7919) % 1000 / 1000.0 for i in range(AURA_STRANDS * SPARKS * 3)]
     for s in range(AURA_STRANDS):
         ph = phase + 2 * math.pi * s / AURA_STRANDS
         for k in range(SEG + 1):
             t = k / SEG
             ang = ph + 2 * math.pi * AURA_TURNS * t
-            r = AURA_R * (0.75 + 0.25 * math.sin(math.pi * t))        # slightly narrower at both ends
-            w = AURA_W * (0.25 + 0.75 * math.sin(math.pi * t) ** 0.5)  # ribbon tapers to the ends
-            c = Vector((r * math.cos(ang), r * math.sin(ang), AURA_H * t))
+            rad = AURA_R * (0.9 + 0.1 * math.sin(math.pi * t))
+            w = AURA_W * min(1.0, _intensity(t, r) / 0.25)
+            c = Vector((rad * math.cos(ang), rad * math.sin(ang), AURA_H * t))
             P += [c + Vector((0, 0, w / 2)), c - Vector((0, 0, w / 2))]
-        for j in range(SPARKS):                                       # sparks: tiny diamonds beside the ribbon
-            q = j * 3                                                 # the same sparks on every strand: the picture repeats every 360/N deg
-            t = (j + rng[q % len(rng)]) / SPARKS
-            ang = ph + 2 * math.pi * AURA_TURNS * t + (rng[(q - 1) % len(rng)] - 0.5) * 0.9
-            z = AURA_H * t + (rng[(q - 2) % len(rng)] - 0.5) * 0.25
-            r = AURA_R * (1.05 + 0.25 * rng[q % len(rng)])
-            c = Vector((r * math.cos(ang), r * math.sin(ang), z)); u = Vector((-math.sin(ang), math.cos(ang), 0))
-            d = 0.035
-            P += [c + Vector((0, 0, d)), c + u * d, c - Vector((0, 0, d)), c - u * d]
     return P
 
 
@@ -73,28 +71,20 @@ def build_aura():
     me = bpy.data.meshes.new(NAME)
     bm = bmesh.new()
     cl = bm.loops.layers.color.new("Col")
-    P = _geometry(0.0)
-    vs = [bm.verts.new(p) for p in P]
+    vs = [bm.verts.new(p) for p in _geometry(0.0)]
     i = 0
     for s in range(AURA_STRANDS):
         for k in range(SEG):
             a = i + 2 * k
-            f = bm.faces.new((vs[a], vs[a + 1], vs[a + 3], vs[a + 2]))
-            for lp in f.loops:
-                lp[cl] = _col((k + (lp.vert in (vs[a + 2], vs[a + 3]))) / SEG) + (1.0,)
+            bm.faces.new((vs[a], vs[a + 1], vs[a + 3], vs[a + 2]))
         i += 2 * (SEG + 1)
-        for j in range(SPARKS):
-            f = bm.faces.new(vs[i:i + 4])
-            for lp in f.loops:
-                lp[cl] = (1.0, 1.0, 1.0, 1.0)
-            i += 4
     bm.to_mesh(me); bm.free()
     for p in me.polygons:
         p.use_smooth = False
     o = bpy.data.objects.new(NAME, me)
     o["uo_aura"] = 1
-    o["uo_no_body_gap"] = 1                                           # not pushed out of the limbs: the push is cached per UO frame (it would freeze the spin of a held pose) and the aura needs none
-    for v in me.vertices:                                             # skin weights by height
+    o["uo_no_body_gap"] = 1                                           # not pushed out of the limbs: the push is cached per UO frame (it would freeze a held pose) and the aura needs none
+    for v in me.vertices:                                             # skin weights by height (the z of a vertex stays within a width of its row, so they stay valid while the ribbon moves)
         for bone, w in _weights(v.co.z).items():
             vg = o.vertex_groups.get(bone) or o.vertex_groups.new(name=bone)
             vg.add([v.index], w, "REPLACE")
@@ -105,24 +95,32 @@ def build_aura():
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     nt.links.new(vc.outputs["Color"], em.inputs["Color"]); nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
     me.materials.append(mat)
-    bpy.data.collections["Clothing"].objects.link(o)
+    col = bpy.data.collections["Clothing"]
+    for x in col.objects:                                             # the example shirt of the base .blend is not part of the aura layer
+        x.hide_render = True
+    col.objects.link(o)
     rig = bpy.data.objects.get("UO_Rig")
     if rig is not None:
         o.parent = rig
         o.modifiers.new("Armature", "ARMATURE").object = rig
-    bpy.context.scene["uo_idle_frames"] = IDLE_FRAMES
-    bpy.context.scene["uo_outline"] = 1.0                              # no dark rim round the glow
+    sc = bpy.context.scene
+    sc["uo_idle_frames"] = IDLE_FRAMES
+    sc["uo_outline"] = 1.0                                             # no dark rim round the glow
+    sc["uo_min_piece"] = 0                                             # thin dashes are small detached pieces: the renderer must not drop them
     return o
 
 
-def _col(t):
-    """colour along the ribbon: dark blue at the ends, light blue in the middle (as linear rgb)"""
-    k = math.sin(math.pi * t) ** 0.8
-    return tuple(COLOR_EDGE[i] + (COLOR_CORE[i] - COLOR_EDGE[i]) * k for i in range(3))
+def _colors(r):
+    """colour of every vertex row of the ribbon for the dash phase r (as linear rgb)"""
+    out = []
+    for k in range(SEG + 1):
+        e = _intensity(k / SEG, r)
+        out.append(tuple(COLOR_EDGE[c] + (COLOR_CORE[c] - COLOR_EDGE[c]) * e for c in range(3)) + (1.0,))
+    return out
 
 
 def spin(scene, *_):
-    """turn the spiral about the body axis: the rest-pose vertices are rewritten for the phase of this UO frame, the armature then bends them with the pose"""
+    """one UO frame of the animation: the rest-pose vertices are rewritten (spin turns the spiral about the body axis, the dashes run up it), the armature then bends them with the pose"""
     o = bpy.data.objects.get(NAME)
     rig = bpy.data.objects.get("UO_Rig")
     if o is None or rig is None or rig.animation_data is None or rig.animation_data.action is None:
@@ -131,12 +129,19 @@ def spin(scene, *_):
     if n == 1:
         n = max(1, IDLE_FRAMES)
     period = 360.0 / AURA_STRANDS
-    k = max(1, round(n * SPIN_DEG / period))                           # whole periods per action: seamless loop
-    step = k * period / n
+    k = max(1, round(n * SPIN_DEG / period))                           # whole turns per action: seamless loop
+    kp = max(1, round(n * RISE))                                       # whole dash periods per action
     i = (scene.frame_current - 1) / 3.0                                # STEP of render_uo_layer.py
-    P = _geometry(math.radians(step * i))
-    o.data.vertices.foreach_set("co", [c for p in P for c in p])
-    o.data.update(); o.update_tag()
+    P = _geometry(-math.radians(k * period * i / n), kp * i / n)      # the spiral turns so that its pattern climbs
+    me = o.data
+    me.vertices.foreach_set("co", [c for p in P for c in p])
+    cols = _colors(kp * i / n)
+    vi = [0] * len(me.loops); me.loops.foreach_get("vertex_index", vi)
+    flat = []
+    for v in vi:
+        flat += cols[(v % (2 * (SEG + 1))) // 2]
+    me.color_attributes["Col"].data.foreach_set("color", flat)
+    me.update(); o.update_tag()
 
 
 def install():
