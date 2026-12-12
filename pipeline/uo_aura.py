@@ -4,7 +4,7 @@
     (or exec this file in the .blend and call build_aura(); uo_make_item.py is not needed: the aura is procedural)
 
 What it makes: a thin helical ribbon that winds round the body (radius AURA_R, height 0..AURA_H, AURA_TURNS turns over the height), with PULSES bright dashes that
-run up it from the bottom to the top (between them the ribbon has no width). The shirt of the base .blend is hidden. The helix is skinned to the spine chain (pelvis, spine, chest, neck, head by height), so it follows the pose: it leans, crouches and falls with the body. Because it is real 3D, the renderer
+run up it from the bottom to the top (between them the ribbon has no width). The shirt of the base .blend is removed from the scene. The helix is skinned to the spine chain (pelvis, spine, chest, neck, head by height), so it follows the pose: it leans, crouches and falls with the body. Because it is real 3D, the renderer
 puts the front half of the spiral over the body and hides the back half behind the body (EXACT_BODY uses the original outline).
 
 Animation: a frame handler rewrites the rest-pose vertices and colours: the spiral turns about the body axis (a whole number of turns per action) and the dashes run up
@@ -99,8 +99,9 @@ def build_aura():
     nt.links.new(vc.outputs["Color"], em.inputs["Color"]); nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
     me.materials.append(mat)
     col = bpy.data.collections["Clothing"]
-    for x in col.objects:                                             # the example shirt of the base .blend is not part of the aura layer
-        x.hide_render = True
+    for x in list(col.objects):                                       # the example shirt of the base .blend is not part of the aura layer: removed (hide_render is reset by render_uo_layer.py)
+        if x.get("uo_aura") is None:
+            bpy.data.objects.remove(x, do_unlink=True)
     col.objects.link(o)
     rig = bpy.data.objects.get("UO_Rig")
     if rig is not None:
