@@ -9,30 +9,31 @@ from PIL import Image
 
 W, H = 260, 237
 FIST = (133.0, 124.0)      # centre of the left fist on the male 0xc paperdoll (measured on docs/paperdoll/paperdoll_male_0xc.png)
-R = 6.8                    # px, orb core
+R = 7.2                    # px, orb core
 SS = 6                     # supersampling
 
 
-def _noise(shape, cell, seed):
-    """smooth value noise 0..1: random grid of `cell` sub-pixels, bilinear (smoothstep) interpolation"""
+def _noise(shape, cy, cx, seed):
+    """smooth value noise 0..1 with its own cell size along y and x (sub-pixels): tall thin cells give the streaks of a flame"""
     rng = np.random.RandomState(seed)
-    gh, gw = shape[0] // cell + 3, shape[1] // cell + 3
-    g = rng.rand(gh, gw)
-    ys = np.arange(shape[0]) / cell; xs = np.arange(shape[1]) / cell
+    g = rng.rand(shape[0] // cy + 3, shape[1] // cx + 3)
+    ys = np.arange(shape[0]) / cy; xs = np.arange(shape[1]) / cx
     y0 = ys.astype(int); x0 = xs.astype(int); fy = ys - y0; fx = xs - x0
     fy = fy * fy * (3 - 2 * fy); fx = fx * fx * (3 - 2 * fx)
-    G = lambda yy, xx: g[yy][:, xx]
-    top = G(y0, x0) * (1 - fx) + G(y0, x0 + 1) * fx
-    bot = G(y0 + 1, x0) * (1 - fx) + G(y0 + 1, x0 + 1) * fx
+    top = g[y0][:, x0] * (1 - fx) + g[y0][:, x0 + 1] * fx
+    bot = g[y0 + 1][:, x0] * (1 - fx) + g[y0 + 1][:, x0 + 1] * fx
     return top * (1 - fy)[:, None] + bot * fy[:, None]
 
 
-def _fbm(shape, seed):
-    return 0.5 * _noise(shape, 40, seed) + 0.3 * _noise(shape, 20, seed + 1) + 0.2 * _noise(shape, 9, seed + 2)
+def _fbm(shape, seed, cy=36, cx=36, oct=4):
+    s, amp, tot = 0.0, 1.0, 0.0
+    for o in range(oct):
+        s = s + amp * _noise(shape, max(2, int(cy / 2 ** o)), max(2, int(cx / 2 ** o)), seed + o); tot += amp; amp *= 0.55
+    return s / tot
 
 
-# colour ramp by flame intensity (1 = hottest): white-cyan -> cyan -> bright blue -> blue -> deep blue
-RAMP = [(0.0, (6, 18, 140)), (0.25, (14, 50, 230)), (0.5, (30, 120, 255)), (0.75, (110, 215, 255)), (1.0, (235, 252, 255))]
+# colour ramp by flame intensity (1 = hottest)
+RAMP = [(0.0, (4, 10, 96)), (0.18, (8, 30, 190)), (0.38, (16, 78, 250)), (0.58, (40, 160, 255)), (0.78, (140, 228, 255)), (1.0, (245, 254, 255))]
 
 
 def ramp(v):
@@ -43,61 +44,73 @@ def ramp(v):
     return out
 
 
+def q5(c):
+    """a 1555 gump keeps 5 bits per channel: show it as it will look"""
+    return (np.clip(c, 0, 255).astype(np.uint8) >> 3) * 8 + 4
+
+
 def render():
     shape = (H * SS, W * SS)
     yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
     x = (xx + 0.5) / SS - FIST[0]; y = FIST[1] - (yy + 0.5) / SS          # px from the fist, y up
-    n1 = _fbm(shape, 3); n2 = _fbm(shape, 11)
-    top = 36.0                                                           # flame height above the fist centre
-    t = np.clip((y - R * 0.2) / top, 0, 1)                               # 0 at the core, 1 at the tip
-    sway = (n1 - 0.5) * 9.0 * t ** 1.2 + 2.2 * np.sin(t * 7 + 1.0) * t   # the flame wanders: more at the top
-    dx = x - sway
-    width = 8.2 * np.sin(np.pi * np.clip(0.10 + 0.9 * t, 0, 1) ** 0.75) * (1 - 0.35 * t)   # teardrop envelope
-    wisp = (n2 - 0.5) * 8.0 * t                                          # ragged, licking edges
-    e = 1 - (np.abs(dx) + wisp) / np.maximum(width, 0.3)                 # 1 on the axis, 0 at the edge
-    inflame = (e > 0) & (y > -R * 0.3) & (t < 1)
-    heat = np.clip(e, 0, 1) * (1 - 0.8 * t) + 0.25 * (1 - t)             # hot at the root and in the middle, cold at the edge and the tip
-    heat = np.clip(heat + (n1 - 0.5) * 0.25, 0, 1)
+    top = 46.0
+    t = np.clip((y - R * 0.1) / top, 0, 1.3)                             # 0 at the core, 1 at the tip
+    # domain warp: the flame is shaken sideways by slow noise that grows with height (+ a swirl)
+    wx = (_fbm(shape, 3, 150, 90, 3) - 0.5) * 22.0 * t ** 1.1 + 2.0 * np.sin(t * 6.5) * t
+    wy = (_fbm(shape, 20, 90, 150, 3) - 0.5) * 9.0 * t
+    xs = x - wx; ys = y + wy
+    # streaks: tall thin noise cells (the flame is made of vertical filaments)
+    st = _fbm(shape, 40, 70, 7, 4)
+    st2 = _fbm(shape, 60, 150, 14, 3)
+    width = 9.5 * np.sin(np.pi * np.clip(0.06 + 0.94 * np.clip(t, 0, 1), 0, 1) ** 0.7) * (1 - 0.45 * np.clip(t, 0, 1))
+    e = 1 - np.abs(xs) / np.maximum(width, 0.25)                         # 1 on the axis, 0 at the edge
+    dens = e * 0.85 + (st - 0.5) * 1.3 * (0.35 + t) + (st2 - 0.5) * 0.6 - t * 0.55   # filaments break the edge into licking tongues, higher = thinner
+    inflame = (dens > 0.06) & (y > -R * 0.25) & (t < 1.0)
+    heat = np.clip(dens * 1.25 - 0.1 * t + 0.25 * (1 - np.clip(t * 1.5, 0, 1)), 0, 1)
+    heat = np.clip(heat + (st - 0.5) * 0.35, 0, 1)
     rgb = np.zeros(shape + (3,)); a = np.zeros(shape)
     rgb[inflame] = ramp(heat)[inflame]; a[inflame] = 1
-    # two small detached tongues leaning aside (a second layer of the same recipe, shorter)
-    for ox, hh, sd in [(-5.5, 17, 5), (6.0, 21, 8)]:
-        tt = np.clip((y - R * 0.5) / hh, 0, 1); cx = ox + (_fbm(shape, sd) - 0.5) * 7 * tt + np.sign(ox) * 3 * tt
-        w2 = 3.6 * np.sin(np.pi * np.clip(0.10 + 0.9 * tt, 0, 1) ** 0.8) * (1 - 0.4 * tt)
-        e2 = 1 - np.abs(x - cx) / np.maximum(w2, 0.3)
-        m2 = (e2 > 0) & (y > R * 0.2) & (tt < 1) & ~inflame
-        h2 = np.clip(0.2 + 0.45 * e2 - 0.35 * tt, 0, 1)
-        rgb[m2] = ramp(h2)[m2]; a[m2] = 1
-    # the core: a glowing sphere, white-cyan in the middle, blue rim, specular dot
+    # detached licks: short extra tongues on both sides (same recipe, other seeds)
+    for ox, hh, sd, lean in [(-7.5, 20, 71, -1), (8.0, 26, 83, 1), (-3.0, 14, 97, -1)]:
+        tt = np.clip((y - R * 0.4) / hh, 0, 1.2); cx = ox + lean * 5 * tt + (_fbm(shape, sd, 80, 60, 3) - 0.5) * 9 * tt
+        w2 = 3.8 * np.sin(np.pi * np.clip(0.08 + 0.92 * np.clip(tt, 0, 1), 0, 1) ** 0.8) * (1 - 0.45 * np.clip(tt, 0, 1))
+        e2 = 1 - np.abs(x - cx) / np.maximum(w2, 0.25) + (_fbm(shape, sd + 7, 50, 8, 3) - 0.5) * 0.9 * tt
+        m2 = (e2 > 0.08) & (y > R * 0.1) & (tt < 1) & ~inflame
+        rgb[m2] = ramp(np.clip(0.18 + 0.5 * e2 - 0.25 * tt, 0, 1))[m2]; a[m2] = 1
+    # the core: a plasma ball: swirling veins inside, bright centre, blue rim, specular
     r = np.hypot(x, y); m = r < R
     nz = np.sqrt(np.clip(1 - (r / R) ** 2, 0, 1))
-    lit = np.clip(0.35 + 0.65 * nz ** 0.8 + 0.18 * ((-x * 0.5 + y * 0.6) / R), 0, 1)
-    core = ramp(lit * 0.92 + 0.08)
-    core[(r > R * 0.88)] *= np.array([0.5, 0.7, 1.0])                    # thin dark-blue edge
-    sp = np.hypot(x + R * 0.30, y - R * 0.34) < R * 0.17
-    core[sp] = (255, 255, 255)
+    ang = np.arctan2(y, x)
+    veins = _fbm(shape, 130, 14, 14, 3)
+    swirl = 0.5 + 0.5 * np.sin(6 * ang + r * 1.6 + veins * 9)
+    lit = np.clip(0.25 + 0.65 * nz ** 0.9 + 0.12 * ((-x * 0.5 + y * 0.6) / R) + 0.14 * (swirl - 0.5) * nz, 0, 1)
+    core = ramp(lit * 0.95 + 0.05)
+    rim = np.clip((r - R * 0.78) / (R * 0.22), 0, 1)
+    core = core * (1 - 0.55 * rim)[..., None] + np.array([10, 60, 230]) * (0.55 * rim)[..., None]   # edge: a darker saturated blue
+    core[np.hypot(x + R * 0.32, y - R * 0.36) < R * 0.16] = (255, 255, 255)
     rgb[m] = core[m]; a[m] = 1
     A = a.reshape(H, SS, W, SS).mean((1, 3)); cnt = np.maximum(a.reshape(H, SS, W, SS).sum((1, 3)), 1)
     C = (rgb * a[..., None]).reshape(H, SS, W, SS, 3).sum((1, 3)) / cnt[..., None]
     out = np.zeros((H, W, 4), np.uint8); on = A >= 0.5
-    out[on, :3] = np.clip(C[on], 0, 255).astype(np.uint8); out[on, 3] = 255
-    # glow: random (not a grid) dither, density falls with distance and fades up the flame; darker blue farther out
+    out[on, :3] = q5(C[on]); out[on, 3] = 255
+    # glow: random dither, density falls with distance (stronger around the orb and the bottom of the flame), colour darkens outwards
     rng = np.random.RandomState(5)
     py, px = np.mgrid[0:H, 0:W]
     ddx = px + 0.5 - FIST[0]; ddy = FIST[1] - (py + 0.5)
-    dist = np.hypot(ddx * 0.9, np.where(ddy > 0, ddy * 0.55, ddy * 1.0))
-    dens = np.clip(1 - (dist - R * 0.9) / 17.0, 0, 1) ** 2.0 * 0.42
+    dist = np.hypot(ddx * 0.9, np.where(ddy > 0, ddy * 0.5, ddy * 0.95))
+    dens = np.clip(1 - (dist - R * 0.9) / 19.0, 0, 1) ** 2.2 * 0.5
     halo = (~on) & (dens > rng.rand(H, W))
-    shade = np.clip(1 - dist / 24.0, 0, 1)[halo][:, None]
-    out[halo, :3] = (np.array([10, 40, 190]) * (1 - shade) + np.array([40, 130, 255]) * shade).astype(np.uint8); out[halo, 3] = 255
-    # sparks: a stream of single pixels (a few 2 px) drifting up, brighter and denser near the flame
-    for k in range(34):
-        u = rng.rand() ** 1.3
-        sx = FIST[0] + rng.normal(0, 3 + 7 * u) + 4 * math.sin(u * 6 + k); sy = FIST[1] - R - 8 - u * 46 + rng.uniform(-3, 3)
-        ix, iy = int(sx), int(sy); c = np.array(ramp(np.array([0.85 - 0.5 * u]))[0], np.uint8)
-        for ox, oy in ([(0, 0), (1, 0)] if (k % 7 == 0) else [(0, 0)]):
-            if 0 <= ix + ox < W and 0 <= iy + oy < H and out[iy + oy, ix + ox, 3] == 0:
-                out[iy + oy, ix + ox] = (*c, 255)
+    shade = np.clip(1 - dist / 26.0, 0, 1)[halo][:, None] ** 1.2
+    out[halo, :3] = q5(np.array([6, 24, 150]) * (1 - shade) + np.array([50, 150, 255]) * shade); out[halo, 3] = 255
+    # embers: a stream of pixels drifting up; the brightest have a short fading trail below them
+    for k in range(46):
+        u = rng.rand() ** 1.25
+        sx = FIST[0] + rng.normal(0, 2.5 + 8 * u) + 5 * math.sin(u * 5.5 + k); sy = FIST[1] - R - 6 - u * 54 + rng.uniform(-3, 3)
+        ix, iy = int(sx), int(sy); bright = 0.9 - 0.55 * u + rng.uniform(-0.1, 0.1)
+        for tr in range(3 if (k % 5 == 0) else 1):
+            px_, py_ = ix, iy + tr
+            if 0 <= px_ < W and 0 <= py_ < H and out[py_, px_, 3] == 0:
+                out[py_, px_, :3] = q5(ramp(np.array([bright - 0.3 * tr]))[0]); out[py_, px_, 3] = 255
     return Image.fromarray(out, "RGBA")
 
 
