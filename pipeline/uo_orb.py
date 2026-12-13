@@ -16,11 +16,13 @@ from mathutils import Vector, Matrix
 
 ORB_R = 0.10               # m, core sphere
 ORB_TONGUES = 7            # flame tongues
-FLAME_H = 0.36             # m, mean tongue height above the core centre
-FLAME_W = 0.15             # m, tongue width at the root
-SPARKS = 4
-SPARK_RISE = 0.55          # m, a spark climbs this high before it starts again
-ORB_OFFSET = (0.09, -0.03, 0.03)   # m, the core centre from the middle of the hand bone, in bone rest-space (x out / y back / z up of the armature)
+FLAME_H = 0.22             # m, mean tongue height above the core centre
+FLAME_W = 0.12             # m, tongue width at the root
+SPARKS = 6
+ROWS = 4                   # rows of vertices along a tongue (smooth colour gradient, teardrop outline)
+SPARK_RISE = 0.35          # m, a spark climbs this high during its life
+SPARK_LIFE = 8.0           # frames a spark lives (the real value is n / a whole number: the action loops); it is born at the fist and then stays where it was left: a moving hand leaves a trail
+SPARK_D = 0.02             # m, half size of a spark (about 1 px)
 IDLE_FRAMES = 24
 BONE = "hand.L"
 COLOR_CORE = (0.25, 0.80, 1.0)      # linear: displays as a light cyan
@@ -54,40 +56,41 @@ SPH, SPH_F = _sphere_dirs()
 
 
 def _local(i, n):
-    """vertex positions in the world-up frame (origin = core centre, +z = up) for UO frame i of an action of n frames"""
+    """core and tongues in the world-up frame (origin = core centre = middle of the fist, +z = up) for UO frame i of an action of n frames; the sparks are _sparks()"""
     P = [p * ORB_R for p in SPH]
     k1 = max(1, round(n / 4.0)); k2 = max(1, round(n / 3.0)) + 1                       # whole cycles per action
     for j in range(ORB_TONGUES):
         az = 2 * math.pi * j / ORB_TONGUES + 0.3
         ph = j * 2.399                                                                # golden-angle phases: the tongues do not move together
         h = FLAME_H * (0.75 + 0.35 * ((j * 37) % 7) / 6.0) * (1 + 0.22 * math.sin(2 * math.pi * k1 * i / n + ph) + 0.12 * math.sin(2 * math.pi * k2 * i / n + 2 * ph))
-        sway = 0.025 * math.sin(2 * math.pi * k1 * i / n + 1.7 * ph) + 0.012 * math.sin(2 * math.pi * k2 * i / n + ph)
+        sway = 0.035 * math.sin(2 * math.pi * k1 * i / n + 1.7 * ph) + 0.018 * math.sin(2 * math.pi * k2 * i / n + ph)
         rr = ORB_R * 0.85 * ((j * 53) % 5) / 4.0                                       # tongues start on the upper half of the core: the middle one on the axis, the others on a ring
         lean = 0.0 if rr == 0 else 0.10 + 0.22 * rr / (ORB_R * 0.85)                    # the outer tongues lean outward: a fan, not a spike
         ca, sa = math.cos(az), math.sin(az)
         radial, tang = Vector((ca, sa, 0)), Vector((-sa, ca, 0))
         base = radial * rr + Vector((0, 0, ORB_R * 0.55))
         w = FLAME_W * (0.7 + 0.3 * math.cos(ph))
-        P.append(base - tang * w / 2); P.append(base + tang * w / 2)
-        mid = base + Vector((0, 0, h * 0.5)) + radial * (sway * 0.5 + lean * h * 0.35)
-        P.append(mid - tang * w * 0.32); P.append(mid + tang * w * 0.32)
-        P.append(base + Vector((0, 0, h)) + radial * (sway + lean * h) + tang * sway * 0.4)
-    for s in range(SPARKS):
-        u = ((s / SPARKS) + (i / n) * 1.0) % 1.0                                      # climbs once per action
-        az = 2 * math.pi * s / SPARKS + 1.1 + 0.8 * u
-        r = ORB_R * (0.9 + 0.9 * u)
-        c = Vector((r * math.cos(az), r * math.sin(az), ORB_R * 0.5 + SPARK_RISE * u))
-        d = 0.013 * math.sin(math.pi * u) ** 0.5 + 0.002
-        P += [c + Vector((0, 0, d)), c + Vector((d, 0, 0)), c - Vector((0, 0, d)), c - Vector((d, 0, 0))]
+        for r in range(ROWS):
+            t = r / ROWS
+            c = base + Vector((0, 0, h * t)) + radial * (lean * h * t * 0.9 + sway * t * t * 2.0)       # the tongue bends: the tip moves most
+            wt = w * (math.sin(math.pi * (0.18 + 0.82 * t) ** 0.9) if t > 0 else 0.55) * (1 - 0.25 * t)   # teardrop: widest low, thin at the top
+            P.append(c - tang * wt / 2); P.append(c + tang * wt / 2)
+        P.append(base + Vector((0, 0, h)) + radial * (lean * h + sway * 2.0) + tang * sway * 0.5)
     return P
 
 
 def _colors():
-    """per vertex colour (static): bright core, tongues blue towards the tip, sparks white-cyan"""
+    """per vertex colour (static): light cyan core, every tongue goes light -> blue -> deep blue along its height (alternate tongues a little different),
+    sparks light. The material darkens the edges of every surface (facing the camera = full colour), which separates overlapping tongues"""
     C = [COLOR_CORE + (1.0,)] * len(SPH)
-    mix = lambda a, b, t: tuple(a[c] + (b[c] - a[c]) * t for c in range(3)) + (1.0,)
+    mix = lambda a, b, t: tuple(a[c] + (b[c] - a[c]) * t for c in range(3))
     for j in range(ORB_TONGUES):
-        C += [mix(COLOR_CORE, COLOR_MID, 0.55)] * 2 + [mix(COLOR_MID, COLOR_TIP, 0.35)] * 2 + [COLOR_TIP + (1.0,)]
+        k = 0.88 + 0.12 * (j % 2)
+        for r in range(ROWS):
+            t = r / ROWS
+            col = mix(COLOR_CORE, COLOR_MID, min(1.0, t * 1.6)) if t < 0.625 else mix(COLOR_MID, COLOR_TIP, (t - 0.625) / 0.375)
+            C += [tuple(x * k for x in col) + (1.0,)] * 2
+        C += [COLOR_TIP + (1.0,)]
     C += [COLOR_CORE + (1.0,)] * (4 * SPARKS)
     return C
 
@@ -96,18 +99,20 @@ def build_orb():
     me = bpy.data.meshes.new(NAME)
     bm = bmesh.new()
     cl = bm.loops.layers.color.new("Col")
-    vs = [bm.verts.new(p) for p in _local(0, 12)]
+    vs = [bm.verts.new(p) for p in _local(0, 12) + [Vector((0, 0, 0.001 * k)) for k in range(4 * SPARKS)]]   # the sparks are placed by frame()
     n0 = len(SPH)
     for a, b, c in SPH_F:
         bm.faces.new((vs[a], vs[b], vs[c]))
     i = n0
     for j in range(ORB_TONGUES):
-        a, b, c, d, e = vs[i:i + 5]
-        bm.faces.new((a, b, d, c)); bm.faces.new((c, d, e))
-        i += 5
+        for r in range(ROWS - 1):
+            a0, a1, b0, b1 = vs[i + 2 * r], vs[i + 2 * r + 1], vs[i + 2 * r + 2], vs[i + 2 * r + 3]
+            bm.faces.new((a0, a1, b1, b0))
+        bm.faces.new((vs[i + 2 * (ROWS - 1)], vs[i + 2 * (ROWS - 1) + 1], vs[i + 2 * ROWS]))
+        i += 2 * ROWS + 1
     for s in range(SPARKS):
         bm.faces.new(vs[i:i + 4]); i += 4
-    cols = _colors()
+    bm.verts.index_update(); cols = _colors()                           # (without index_update every vertex index is -1: one colour for all)
     for f in bm.faces:
         for lp in f.loops:
             lp[cl] = cols[lp.vert.index]
@@ -122,9 +127,21 @@ def build_orb():
     mat = bpy.data.materials.new(NAME); mat.use_nodes = True
     nt = mat.node_tree; nt.nodes.clear()
     vc = nt.nodes.new("ShaderNodeVertexColor"); vc.layer_name = "Col"
+    geo = nt.nodes.new("ShaderNodeNewGeometry")
+    dot = nt.nodes.new("ShaderNodeVectorMath"); dot.operation = "DOT_PRODUCT"
+    ab = nt.nodes.new("ShaderNodeMath"); ab.operation = "ABSOLUTE"
+    pw = nt.nodes.new("ShaderNodeMath"); pw.operation = "POWER"; pw.inputs[1].default_value = 0.6
+    nt.links.new(geo.outputs["Normal"], dot.inputs[0]); nt.links.new(geo.outputs["Incoming"], dot.inputs[1])
+    nt.links.new(dot.outputs["Value"], ab.inputs[0]); nt.links.new(ab.outputs["Value"], pw.inputs[0])
+    edge = nt.nodes.new("ShaderNodeMix"); edge.data_type = "RGBA"; edge.blend_type = "MULTIPLY"; edge.inputs[0].default_value = 1.0
+    edge.inputs[7].default_value = (0.10, 0.40, 0.90, 1.0)                  # colour of a surface seen edge-on: vertex colour x this (dark blue)
+    nt.links.new(vc.outputs["Color"], edge.inputs[6])
+    mx = nt.nodes.new("ShaderNodeMix"); mx.data_type = "RGBA"
+    nt.links.new(pw.outputs["Value"], mx.inputs[0])
+    nt.links.new(edge.outputs[2], mx.inputs[6]); nt.links.new(vc.outputs["Color"], mx.inputs[7])
     em = nt.nodes.new("ShaderNodeEmission"); em.inputs["Strength"].default_value = 1.0
     out = nt.nodes.new("ShaderNodeOutputMaterial")
-    nt.links.new(vc.outputs["Color"], em.inputs["Color"]); nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+    nt.links.new(mx.outputs[2], em.inputs["Color"]); nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
     me.materials.append(mat)
     col = bpy.data.collections["Clothing"]
     for x in list(col.objects):                                       # the example shirt of the base .blend is not part of this layer (hide_render is reset by render_uo_layer.py)
@@ -141,13 +158,64 @@ def build_orb():
     return o
 
 
-def _centre(rig):
-    """core centre in the rest space of the armature: the middle of the hand bone + ORB_OFFSET"""
-    b = rig.data.bones[BONE]
-    return (b.head_local + b.tail_local) / 2 + Vector(ORB_OFFSET)
+FINGERS = ["finger%d-%d.L" % (f, k) for f in range(1, 6) for k in (1, 2, 3)]
+CACHE = {}                                                             # action name -> [(M, fist centre)] per UO frame (armature space)
+BUSY = [False]
+
+
+def _pose(rig):
+    """skinning matrix of the hand and the middle of the fist (armature space) for the frame that is set now: the fist = the hand bone and the first segments of the fingers"""
+    rig_e = rig.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    pb = rig_e.pose.bones
+    M = pb[BONE].matrix @ rig.data.bones[BONE].matrix_local.inverted()
+    pts = [(pb[BONE].head + pb[BONE].tail) / 2]
+    for f in range(1, 6):
+        pts += [(pb["finger%d-1.L" % f].head + pb["finger%d-1.L" % f].tail) / 2, pb["finger%d-2.L" % f].head.copy()]
+    c = Vector((0, 0, 0))
+    for q in pts:
+        c += q
+    return M.copy(), c / len(pts)
+
+
+def _cache(scene, rig, n):
+    """hand poses of every UO frame of the action (the sparks need where the hand was a few frames ago); filled once per action by stepping the scene"""
+    name = rig.animation_data.action.name
+    if name not in CACHE:
+        cur = scene.frame_current
+        BUSY[0] = True
+        try:
+            L = []
+            for k in range(n):
+                scene.frame_set(1 + 3 * k)
+                L.append(_pose(rig))
+            scene.frame_set(cur)
+        finally:
+            BUSY[0] = False
+        CACHE[name] = L
+    return CACHE[name]
+
+
+def _sparks(i, n, L, Lw, up):
+    """armature-space vertices of the sparks: born at the fist, then they rise along world up and are left behind by the moving hand"""
+    k = max(1, round(n / SPARK_LIFE)); T = n / k
+    P = []
+    for s in range(SPARKS):
+        u = ((i / T) + s / SPARKS) % 1.0
+        f = (i - u * T) % n                                           # the frame in which this spark was born
+        f0 = int(math.floor(f)) % n; f1 = (f0 + 1) % n; w = f - math.floor(f)
+        born = L[f0][1] * (1 - w) + L[f1][1] * w
+        az = 2 * math.pi * ((s * 0.618) % 1.0) + 2.0 * u
+        out = Lw @ Vector((math.cos(az), math.sin(az), 0))
+        c = born + out * ORB_R * (0.7 + 0.8 * u) + up * (ORB_R * 0.5 + SPARK_RISE * u ** 0.8)
+        d = SPARK_D * (math.sin(math.pi * u) ** 0.5) + 0.004
+        e1 = Lw @ Vector((1, 0, 0)); e3 = up
+        P += [c + e3 * d, c + e1 * d, c - e3 * d, c - e1 * d]
+    return P
 
 
 def frame(scene, *_):
+    if BUSY[0]:
+        return
     o = bpy.data.objects.get(NAME)
     rig = bpy.data.objects.get("UO_Rig")
     if o is None or rig is None or rig.animation_data is None or rig.animation_data.action is None:
@@ -156,20 +224,15 @@ def frame(scene, *_):
     if n == 1:
         n = max(1, IDLE_FRAMES)
     i = (scene.frame_current - 1) / 3.0                                # STEP of render_uo_layer.py
-    dg = bpy.context.evaluated_depsgraph_get()
-    rig_e = rig.evaluated_get(dg)
-    b = rig.data.bones[BONE]
-    M = rig_e.pose.bones[BONE].matrix @ b.matrix_local.inverted()      # what the armature does to a point of the hand (armature space)
-    R = M.to_3x3()
-    up = rig.matrix_world.to_3x3().inverted() @ Vector((0, 0, 1))      # world up in armature space
-    Rn = R.normalized() if hasattr(R, "normalized") else R
-    inv = Rn.inverted()
-    # local frame: +z = world up. Build the rotation that maps local z to the armature-space up, then the inverse of the skinning rotation
-    z = up.normalized(); x = Vector((1, 0, 0)) if abs(z.x) < 0.9 else Vector((0, 1, 0))
-    x = (x - z * x.dot(z)).normalized(); y = z.cross(x)
-    Lw = Matrix((x, y, z)).transposed()                                # columns x y z: local -> armature-space axes (world directions)
-    C = _centre(rig)
-    P = [C + inv @ (Lw @ p) for p in _local(i, n)]
+    L = _cache(scene, rig, n)
+    M, F = _pose(rig)
+    up = (rig.matrix_world.to_3x3().inverted() @ Vector((0, 0, 1))).normalized()   # world up in armature space
+    x = Vector((1, 0, 0)) if abs(up.x) < 0.9 else Vector((0, 1, 0))
+    x = (x - up * x.dot(up)).normalized(); y = up.cross(x)
+    Lw = Matrix((x, y, up)).transposed()                               # local frame (z = world up) -> armature-space axes
+    D = [F + Lw @ p for p in _local(i, n)] + _sparks(i, n, L, Lw, up)  # where every vertex should appear (armature space) ...
+    Mi = M.inverted()
+    P = [Mi @ d for d in D]                                            # ... and where it must be in the rest pose: the armature skins it with M, so a point lands on D
     me = o.data
     me.vertices.foreach_set("co", [c for p in P for c in p])
     me.update(); o.update_tag()
