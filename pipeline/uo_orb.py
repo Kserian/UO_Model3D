@@ -11,7 +11,7 @@ Animation: a frame handler rewrites the rest-pose vertices per UO frame. Tongue 
 loops without a jump); sparks climb a whole number of times per action. One-frame actions (stand, combat idle, mounted stand) get IDLE_FRAMES frames (scene uo_idle_frames).
 UO frames have a 1-bit mask: the glow is opaque pixels, the fade is colour only; scene uo_outline 1.0 (no dark rim), uo_min_piece 0 (sparks are tiny pieces).
 """
-import bpy, bmesh, math
+import bpy, bmesh, math, os
 from mathutils import Vector, Matrix
 
 ORB_R = 0.10               # m, core sphere
@@ -28,9 +28,18 @@ SPARK_LIFE = 8.0           # frames a spark lives (the real value is n / a whole
 SPARK_D = 0.02             # m, half size of a spark (about 1 px)
 IDLE_FRAMES = 24
 BONE = "hand.L"
-COLOR_CORE = (0.25, 0.80, 1.0)      # linear: displays as a light cyan
-COLOR_MID = (0.02, 0.15, 1.0)
-COLOR_TIP = (0.0, 0.02, 0.70)
+# colour variants (linear rgb): core (light), mid, tip (deep) of the flame, and the colour a surface seen edge-on is multiplied by; pick with the environment variable UO_COLOR
+PALETTES = {"blue": ((0.25, 0.80, 1.0), (0.02, 0.15, 1.0), (0.0, 0.02, 0.70), (0.10, 0.40, 0.90)),
+            "yellow": ((1.0, 1.0, 0.55), (1.0, 0.70, 0.02), (0.55, 0.20, 0.0), (0.90, 0.45, 0.05)),
+            "green": ((0.60, 1.0, 0.50), (0.05, 0.80, 0.05), (0.0, 0.30, 0.04), (0.10, 0.65, 0.10)),
+            "orange": ((1.0, 0.80, 0.30), (1.0, 0.30, 0.0), (0.50, 0.05, 0.0), (0.90, 0.30, 0.02)),
+            "purple": ((0.90, 0.60, 1.0), (0.45, 0.05, 0.90), (0.18, 0.0, 0.42), (0.50, 0.12, 0.90)),
+            "red": ((1.0, 0.60, 0.50), (0.90, 0.02, 0.02), (0.38, 0.0, 0.0), (0.85, 0.10, 0.08)),
+            "pink": ((1.0, 0.75, 0.92), (0.90, 0.10, 0.50), (0.38, 0.0, 0.18), (0.85, 0.15, 0.55)),
+            "cyan": ((0.80, 1.0, 1.0), (0.05, 0.70, 0.90), (0.0, 0.25, 0.50), (0.10, 0.60, 0.85)),
+            "white": ((1.0, 1.0, 1.0), (0.60, 0.65, 0.78), (0.20, 0.22, 0.32), (0.55, 0.60, 0.75))}
+COLOR_NAME = os.environ.get("UO_COLOR", "blue")
+COLOR_CORE, COLOR_MID, COLOR_TIP, COLOR_EDGE = PALETTES[COLOR_NAME]
 NAME = "UO_Orb"
 
 
@@ -140,7 +149,7 @@ def build_orb():
     nt.links.new(geo.outputs["Normal"], dot.inputs[0]); nt.links.new(geo.outputs["Incoming"], dot.inputs[1])
     nt.links.new(dot.outputs["Value"], ab.inputs[0]); nt.links.new(ab.outputs["Value"], pw.inputs[0])
     edge = nt.nodes.new("ShaderNodeMix"); edge.data_type = "RGBA"; edge.blend_type = "MULTIPLY"; edge.inputs[0].default_value = 1.0
-    edge.inputs[7].default_value = (0.10, 0.40, 0.90, 1.0)                  # colour of a surface seen edge-on: vertex colour x this (dark blue)
+    edge.inputs[7].default_value = COLOR_EDGE + (1.0,)                      # colour of a surface seen edge-on: vertex colour x this (a darker, saturated version of the palette)
     nt.links.new(vc.outputs["Color"], edge.inputs[6])
     mx = nt.nodes.new("ShaderNodeMix"); mx.data_type = "RGBA"
     nt.links.new(pw.outputs["Value"], mx.inputs[0])
