@@ -86,6 +86,9 @@ TORSO_HIDE_MARGIN = 0.12           # m: the torso (pelvis, spine, chest, neck, c
                                    # Only when a visible item carries the custom property `uo_behind_torso` (a sword, quiver or cape hanging on the back: from the
                                    # front the chest hides it, from the sides it stays visible). Off otherwise: UO draws other items over the torso even where they
                                    # are behind it (a sleeve of an arm behind the chest) and hiding them cost 0.02-0.07 IoU. 0 = never.
+ORIG_DEPTH = 0                     # px, scene "uo_orig_depth": the ORIGINAL body hides an item also where the 3D body does not reach the original outline: the depth of the nearest 3D body pixel
+                                   # (up to this many px away) is used there, the item is hidden where that body is in front of it (an orb in a hand behind the hip showed through
+                                   # the original silhouette). 0 = off (the outline decides only where the 3D body covers it)
 DESPECKLE = 0                      # clothing: single dark pixels inside the item darker than their neighbours by more
                                    # than this (0-255) take the colour around them - deep sculpt details / rivets that
                                    # turn into black dots at UO size. 0 = off. Was 28 while items were rendered at 1 sample (it cleaned that noise);
@@ -112,6 +115,9 @@ sc = bpy.context.scene
 MIN_PIECE = int(sc.get("uo_min_piece", MIN_PIECE))       # uo_make_item.py "min_piece" of a part: an item of thin straps (a vest) needs a bigger limit than 8 px for the bits an arm cuts off
 HIDE_ERODE = int(sc.get("uo_hide_erode", HIDE_ERODE))
 LEGS_UNDER = bool(sc.get("uo_legs_under", LEGS_UNDER))
+TORSO_HIDE_MARGIN = float(sc.get("uo_torso_hide_margin", TORSO_HIDE_MARGIN))    # per item: how far behind the torso an item (uo_behind_torso) must be to be hidden
+ORIG_DEPTH = int(sc.get("uo_orig_depth", ORIG_DEPTH))
+HORSE_HOLDOUT = HORSE_HOLDOUT and not sc.get("uo_no_horse_holdout")    # per item: a held item (an orb in the hand) in front of the rider stays visible when the horse is nearer to the camera
 OCCLUDERS = [x for x in sc["uo_occluders"].split(",") if x] if sc.get("uo_occluders") is not None else OCCLUDERS   # per item ("scene": {"uo_occluders": "head,thigh,shin,foot"}):
                                    # a flail held in the hand: arms and hands cut it far more than the original
 HEAD_HIDES = bool(sc.get("uo_head_hides", HEAD_HIDES))     # uo_hood_cover.py sets it for a hood
@@ -1061,6 +1067,29 @@ def exact_clothing(hold, free, orig_body, cov):
     return out
 
 
+def orig_depth_cut(px, orig_body, margin):
+    """ORIG_DEPTH: hide the item where the ORIGINAL body is, but the 3D body is not (it stands off the original outline by a pixel or two), and the nearest 3D body pixel is in front of the item"""
+    tris = HIDER_TRIS if TORSO_TRIS is None else (HIDER_TRIS | TORSO_TRIS)
+    occ, zb = raster([body], tris)
+    _, zi = raster([o for o in clothes if not o.hide_render])
+    seen = px[..., 3] >= 0.5
+    for _ in range(2):                                           # item pixels the raster missed: neighbour depth (as in body_occlusion)
+        miss = seen & np.isinf(zi)
+        if not miss.any():
+            break
+        pad = np.pad(zi, 1, constant_values=np.inf)
+        zi = np.where(miss, np.min([pad[y:y + H, x:x + W] for y in range(3) for x in range(3)], axis=0), zi)
+    z = np.where(occ, zb, np.inf)
+    need = orig_body & ~occ
+    for _ in range(ORIG_DEPTH):                                  # grow the body depth into the original outline
+        pad = np.pad(z, 1, constant_values=np.inf)
+        nb = np.min([pad[y:y + H, x:x + W] for y in range(3) for x in range(3)], axis=0)
+        z = np.where(need & np.isinf(z), nb, z)
+    cut = seen & orig_body & ~occ & np.isfinite(z) & np.isfinite(zi) & (z < zi - margin)
+    px = px.copy(); px[cut] = 0.0
+    return px
+
+
 root = bpy.path.abspath(OUT_DIR + LAYER + "/")
 tmp = os.path.join(root, "_tmp.png")
 os.makedirs(root, exist_ok=True)
@@ -1114,6 +1143,8 @@ def frame_job():
                         free = render_frame(a, ic, d, "hidden")
                         hold, cov = body_occlusion(free, HOLDOUT_MARGIN)
                         px = exact_clothing(hold, free, orig_m, cov) if (EXACT_BODY and orig is not None) else hold
+                        if ORIG_DEPTH > 0 and EXACT_BODY and orig is not None:
+                            px = orig_depth_cut(px, orig_m, HOLDOUT_MARGIN)
                         if FILL_HOLES > 0:
                             px = fill_small_holes(px, free, FILL_HOLES)
                         lab = region_labels(a, ic, d) if (INNER_LINE > 0 or SHADE_SLEEVE > 0) else None

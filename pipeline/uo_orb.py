@@ -18,7 +18,10 @@ ORB_R = 0.10               # m, core sphere
 ORB_TONGUES = 7            # flame tongues
 FLAME_H = 0.22             # m, mean tongue height above the core centre
 FLAME_W = 0.12             # m, tongue width at the root
-SPARKS = 6
+SPARKS = 12                # flickering sparks (twice as many as v1)
+DEAD_ACTIONS = (21, 22)    # die forward / backward: in the LAST frame the orb is a dim dark ball without flames and sparks
+DEAD_STRENGTH = 0.3        # emission strength of the dimmed ball
+DEAD_R = 0.75              # radius of the dimmed ball relative to ORB_R
 ROWS = 4                   # rows of vertices along a tongue (smooth colour gradient, teardrop outline)
 SPARK_RISE = 0.35          # m, a spark climbs this high during its life
 SPARK_LIFE = 8.0           # frames a spark lives (the real value is n / a whole number: the action loops); it is born at the fist and then stays where it was left: a moving hand leaves a trail
@@ -55,8 +58,10 @@ def _sphere_dirs():
 SPH, SPH_F = _sphere_dirs()
 
 
-def _local(i, n):
+def _local(i, n, dead=False):
     """core and tongues in the world-up frame (origin = core centre = middle of the fist, +z = up) for UO frame i of an action of n frames; the sparks are _sparks()"""
+    if dead:                                                                       # last frame of a death: only the small ball, tongues collapse into its centre
+        return [p * ORB_R * DEAD_R for p in SPH] + [Vector((0, 0, 0))] * (ORB_TONGUES * (2 * ROWS + 1))
     P = [p * ORB_R for p in SPH]
     k1 = max(1, round(n / 4.0)); k2 = max(1, round(n / 3.0)) + 1                       # whole cycles per action
     for j in range(ORB_TONGUES):
@@ -122,6 +127,7 @@ def build_orb():
     o = bpy.data.objects.new(NAME, me)
     o["uo_orb"] = 1
     o["uo_no_body_gap"] = 1
+    o["uo_behind_torso"] = 1                                          # the torso hides the orb where the orb is behind it (a hand behind the back / hip)
     vg = o.vertex_groups.new(name=BONE)
     vg.add(list(range(len(me.vertices))), 1.0, "REPLACE")
     mat = bpy.data.materials.new(NAME); mat.use_nodes = True
@@ -139,7 +145,7 @@ def build_orb():
     mx = nt.nodes.new("ShaderNodeMix"); mx.data_type = "RGBA"
     nt.links.new(pw.outputs["Value"], mx.inputs[0])
     nt.links.new(edge.outputs[2], mx.inputs[6]); nt.links.new(vc.outputs["Color"], mx.inputs[7])
-    em = nt.nodes.new("ShaderNodeEmission"); em.inputs["Strength"].default_value = 1.0
+    em = nt.nodes.new("ShaderNodeEmission"); em.name = "Emission"; em.inputs["Strength"].default_value = 1.0
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     nt.links.new(mx.outputs[2], em.inputs["Color"]); nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
     me.materials.append(mat)
@@ -155,6 +161,9 @@ def build_orb():
     sc["uo_idle_frames"] = IDLE_FRAMES
     sc["uo_outline"] = 1.0
     sc["uo_min_piece"] = 0
+    sc["uo_torso_hide_margin"] = 0.02                                 # the torso hides the orb where it is 2 cm or more behind it (default for a sword on the back: 12 cm)
+    sc["uo_no_horse_holdout"] = 1                                     # mounted: the orb in the hand stays visible when the horse is nearer to the camera (the rider is drawn over the mount)
+    sc["uo_orig_depth"] = 3                                           # the original outline hides the orb also where the 3D body stands off it (3 px reach)
     return o
 
 
@@ -195,10 +204,12 @@ def _cache(scene, rig, n):
     return CACHE[name]
 
 
-def _sparks(i, n, L, Lw, up):
+def _sparks(i, n, L, Lw, up, dead=False):
     """armature-space vertices of the sparks: born at the fist, then they rise along world up and are left behind by the moving hand"""
     k = max(1, round(n / SPARK_LIFE)); T = n / k
     P = []
+    if dead:
+        return [L[int(round(i)) % n][1]] * (4 * SPARKS)
     for s in range(SPARKS):
         u = ((i / T) + s / SPARKS) % 1.0
         f = (i - u * T) % n                                           # the frame in which this spark was born
@@ -230,7 +241,10 @@ def frame(scene, *_):
     x = Vector((1, 0, 0)) if abs(up.x) < 0.9 else Vector((0, 1, 0))
     x = (x - up * x.dot(up)).normalized(); y = up.cross(x)
     Lw = Matrix((x, y, up)).transposed()                               # local frame (z = world up) -> armature-space axes
-    D = [F + Lw @ p for p in _local(i, n)] + _sparks(i, n, L, Lw, up)  # where every vertex should appear (armature space) ...
+    dead = rig.animation_data.action.get("uo_action") in DEAD_ACTIONS and int(round(i)) == n - 1
+    mat = o.data.materials[0]
+    mat.node_tree.nodes["Emission"].inputs["Strength"].default_value = DEAD_STRENGTH if dead else 1.0
+    D = [F + Lw @ p for p in _local(i, n, dead)] + _sparks(i, n, L, Lw, up, dead)  # where every vertex should appear (armature space) ...
     Mi = M.inverted()
     P = [Mi @ d for d in D]                                            # ... and where it must be in the rest pose: the armature skins it with M, so a point lands on D
     me = o.data
