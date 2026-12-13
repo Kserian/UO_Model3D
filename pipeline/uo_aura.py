@@ -35,7 +35,10 @@ COLOR_EDGE = (0.04, 0.2, 0.8)        # its tail
 # colour variants (linear rgb): (brightest part of a dash, its tail); pick with the environment variable UO_COLOR, e.g. UO_COLOR=green
 PALETTES = {"blue": ((0.45, 0.75, 1.0), (0.04, 0.2, 0.8)), "yellow": ((1.0, 0.95, 0.45), (0.8, 0.45, 0.0)), "green": ((0.55, 1.0, 0.5), (0.05, 0.55, 0.1)),
             "orange": ((1.0, 0.7, 0.25), (0.8, 0.2, 0.0)), "purple": ((0.85, 0.55, 1.0), (0.4, 0.05, 0.8)), "red": ((1.0, 0.55, 0.45), (0.7, 0.02, 0.05)),
-            "pink": ((1.0, 0.65, 0.9), (0.75, 0.1, 0.5)), "cyan": ((0.7, 1.0, 1.0), (0.0, 0.5, 0.7)), "white": ((1.0, 1.0, 1.0), (0.45, 0.5, 0.6))}
+            "pink": ((1.0, 0.65, 0.9), (0.75, 0.1, 0.5)), "cyan": ((0.7, 1.0, 1.0), (0.0, 0.5, 0.7)), "white": ((1.0, 1.0, 1.0), (0.45, 0.5, 0.6)),
+            # dark variants
+            "dark_gold": ((0.55, 0.30, 0.02), (0.28, 0.10, 0.0)), "dark_blue": ((0.04, 0.14, 0.45), (0.0, 0.03, 0.20)), "dark_green": ((0.10, 0.35, 0.06), (0.0, 0.12, 0.02)),
+            "dark_red": ((0.45, 0.05, 0.04), (0.18, 0.0, 0.0)), "dark_purple": ((0.25, 0.08, 0.45), (0.10, 0.0, 0.20)), "dark_orange": ((0.60, 0.18, 0.02), (0.28, 0.05, 0.0))}
 COLOR_NAME = os.environ.get("UO_COLOR", "blue")
 COLOR_CORE, COLOR_EDGE = PALETTES[COLOR_NAME]
 NAME = "UO_Aura"
