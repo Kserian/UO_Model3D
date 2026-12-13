@@ -98,10 +98,10 @@ def render():
     py, px = np.mgrid[0:H, 0:W]
     ddx = px + 0.5 - FIST[0]; ddy = FIST[1] - (py + 0.5)
     dist = np.hypot(ddx * 0.9, np.where(ddy > 0, ddy * 0.5, ddy * 0.95))
-    dens = np.clip(1 - (dist - R * 0.9) / 19.0, 0, 1) ** 2.2 * 0.5
+    dens = np.clip(1 - (dist - R * 0.9) / 15.0, 0, 1) ** 2.6 * 0.20
     halo = (~on) & (dens > rng.rand(H, W))
-    shade = np.clip(1 - dist / 26.0, 0, 1)[halo][:, None] ** 1.2
-    out[halo, :3] = q5(np.array([6, 24, 150]) * (1 - shade) + np.array([50, 150, 255]) * shade); out[halo, 3] = 255
+    shade = np.clip(1 - dist / 22.0, 0, 1)[halo][:, None] ** 1.5
+    out[halo, :3] = q5(np.array([4, 14, 100]) * (1 - shade) + np.array([22, 80, 215]) * shade); out[halo, 3] = 255
     # embers: a stream of pixels drifting up; the brightest have a short fading trail below them
     for k in range(46):
         u = rng.rand() ** 1.25
