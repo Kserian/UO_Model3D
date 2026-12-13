@@ -96,7 +96,7 @@ def _colors():
             col = mix(COLOR_CORE, COLOR_MID, min(1.0, t * 1.6)) if t < 0.625 else mix(COLOR_MID, COLOR_TIP, (t - 0.625) / 0.375)
             C += [tuple(x * k for x in col) + (1.0,)] * 2
         C += [COLOR_TIP + (1.0,)]
-    C += [COLOR_CORE + (1.0,)] * (4 * SPARKS)
+    C += [COLOR_CORE + (1.0,)] * (8 * SPARKS)
     return C
 
 
@@ -104,7 +104,7 @@ def build_orb():
     me = bpy.data.meshes.new(NAME)
     bm = bmesh.new()
     cl = bm.loops.layers.color.new("Col")
-    vs = [bm.verts.new(p) for p in _local(0, 12) + [Vector((0, 0, 0.001 * k)) for k in range(4 * SPARKS)]]   # the sparks are placed by frame()
+    vs = [bm.verts.new(p) for p in _local(0, 12) + [Vector((0, 0, 0.001 * k)) for k in range(8 * SPARKS)]]   # the sparks are placed by frame()
     n0 = len(SPH)
     for a, b, c in SPH_F:
         bm.faces.new((vs[a], vs[b], vs[c]))
@@ -116,7 +116,7 @@ def build_orb():
         bm.faces.new((vs[i + 2 * (ROWS - 1)], vs[i + 2 * (ROWS - 1) + 1], vs[i + 2 * ROWS]))
         i += 2 * ROWS + 1
     for s in range(SPARKS):
-        bm.faces.new(vs[i:i + 4]); i += 4
+        bm.faces.new(vs[i:i + 4]); bm.faces.new(vs[i + 4:i + 8]); i += 8      # two crossed quads: a spark is seen from every direction (one quad is edge-on from the side)
     bm.verts.index_update(); cols = _colors()                           # (without index_update every vertex index is -1: one colour for all)
     for f in bm.faces:
         for lp in f.loops:
@@ -209,7 +209,7 @@ def _sparks(i, n, L, Lw, up, dead=False):
     k = max(1, round(n / SPARK_LIFE)); T = n / k
     P = []
     if dead:
-        return [L[int(round(i)) % n][1]] * (4 * SPARKS)
+        return [L[int(round(i)) % n][1]] * (8 * SPARKS)
     for s in range(SPARKS):
         u = ((i / T) + s / SPARKS) % 1.0
         f = (i - u * T) % n                                           # the frame in which this spark was born
@@ -219,8 +219,8 @@ def _sparks(i, n, L, Lw, up, dead=False):
         out = Lw @ Vector((math.cos(az), math.sin(az), 0))
         c = born + out * ORB_R * (0.7 + 0.8 * u) + up * (ORB_R * 0.5 + SPARK_RISE * u ** 0.8)
         d = SPARK_D * (math.sin(math.pi * u) ** 0.5) + 0.004
-        e1 = Lw @ Vector((1, 0, 0)); e3 = up
-        P += [c + e3 * d, c + e1 * d, c - e3 * d, c - e1 * d]
+        e1 = Lw @ Vector((1, 0, 0)); e2 = Lw @ Vector((0, 1, 0)); e3 = up
+        P += [c + e3 * d, c + e1 * d, c - e3 * d, c - e1 * d, c + e3 * d, c + e2 * d, c - e3 * d, c - e2 * d]
     return P
 
 
