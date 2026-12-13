@@ -21,7 +21,7 @@ AURA_STRANDS = 1           # ribbons wound round the body
 AURA_R = 0.62              # m, radius of the spiral: wide, well off the body (the chest is ~0.25 m wide, the hanging arms reach 0.3, weapons more)
 AURA_H = 1.95              # m, height of the spiral
 AURA_TURNS = 1.25          # turns of the ribbon over AURA_H
-AURA_W = 0.045             # m, width of the ribbon along Z at its fullest (1.6 px): thin, subtle
+AURA_W = 0.030             # m, width of the ribbon along Z at its fullest (~1 px): thin, delicate
 SEG = 120                  # segments along the ribbon
 PULSES = 3                 # bright dashes on the ribbon; they travel from the bottom to the top (outside the dashes the ribbon has no width)
 RISE = 0.04                # dash periods per UO frame (the real value is a whole number of periods per action: seamless loop)
@@ -30,15 +30,15 @@ SLOW_DEG = 10.0            # deg per UO frame in actions that are played once (a
 SLOW_RISE = 0.025          # dash periods per UO frame in those actions
 LOOPING = {0, 1, 2, 3, 4, 7, 8, 15, 23, 24, 25}   # actions that repeat (walk, run, stand, combat idle, advance, mounted): a whole number of turns per action, so no jump at the repeat
 IDLE_FRAMES = 24           # one-frame actions (stand, combat idle, mounted stand) are rendered with this many frames, pose held, so the aura keeps moving while the character stands
-COLOR_CORE = (0.45, 0.75, 1.0)       # brightest part of a dash
-COLOR_EDGE = (0.04, 0.2, 0.8)        # its tail
+COLOR_CORE = (0.20, 0.45, 0.95)       # brightest part of a dash
+COLOR_EDGE = (0.015, 0.08, 0.50)        # its tail
 NAME = "UO_Aura"
 
 
 def _intensity(t, r):
     """0..1 along the ribbon (t = 0 bottom, 1 top) for the dash phase r (periods): PULSES dashes with a bright head and a fading tail, peaks move up as r grows"""
     u = (t * PULSES - r) % 1.0                                            # 0 = head of a dash, the tail follows below it (u grows downwards)
-    tail = max(0.0, 1.0 - u / 0.9)
+    tail = max(0.0, 1.0 - u / 0.55)
     return (tail ** 1.2) * math.sin(math.pi * t) ** 0.6
 
 
