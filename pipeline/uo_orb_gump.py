@@ -148,9 +148,15 @@ def render_velvet():
                (lambda t: -5.6 - 4.2 * sin(pi * np.clip(t, 0, 1) * 0.95) + 6.5 * t ** 2, 33, 4.2, 1.5),
                (lambda t: 6.0 + 4.6 * sin(pi * np.clip(t, 0, 1) * 0.95) - 7.5 * t ** 2, 37, 4.5, 1.5),
                (lambda t: -2.8 + 2.5 * sin(2.4 * pi * np.clip(t, 0, 1)) , 25, 3.3, 1.6)]
+    # small licking tongues that rise from the sides of the ball and sweep up and back in (axis x, height, width, sharpness, root y): all lean the same way, so the whole flame flows
+    def side_t(sg, x0, bow, hgt, wb, y0, tip=1.4):
+        return (lambda t, sg=sg, x0=x0, bow=bow: sg * (x0 + bow * sin(pi * np.clip(t, 0, 1) * 0.9) - 0.55 * bow * t ** 2) + 0.9 * t, hgt, wb, tip, y0)
+    tongues += [side_t(-1, 9.4, 4.2, 20, 3.0, -2.5), side_t(-1, 10.6, 3.0, 13, 2.4, 3.0), side_t(-1, 8.0, 5.0, 27, 2.8, -0.5),
+                side_t(1, 9.6, 4.4, 23, 3.1, -1.5), side_t(1, 10.8, 3.2, 15, 2.5, 4.0), side_t(1, 8.2, 5.4, 30, 2.9, 0.5)]
     heat = np.zeros(shape); cov = np.zeros(shape)
-    for axf, top, wb, tip in tongues:
-        t = (y + ROOT) / top                                              # 0 at the root (a little below the fist centre), 1 at the tip
+    for tg in tongues:
+        axf, top, wb, tip = tg[:4]; y0 = tg[4] if len(tg) > 4 else -ROOT
+        t = (y - y0) / top                                              # 0 at the root (a little below the fist centre), 1 at the tip
         tc = np.clip(t, 0, 1)
         axis = axf(tc)
         bt = 0.24                                                         # the belly is a round bulb up to bt, then a long needle tip
@@ -182,7 +188,8 @@ def render_velvet():
         ins = (u > 0) & (u < 1) & (np.abs(n_) < wdt / 2)
         return ins, np.clip(h0 * (0.55 + 0.45 * np.clip(u, 0, 1)) * (1 - 0.35 * np.abs(n_) / np.maximum(wdt / 2, 1e-3)), 0, 1)
     tips = [(tongues[0], 0.0, 1), (tongues[1], -0.9, -1), (tongues[2], 0.9, 1)]
-    for (axf, top, wb, tip), side, sg in tips:
+    for tg_, side, sg in tips:
+        axf, top, wb, tip = tg_[:4]
         tx, ty = float(axf(1.0)), top - ROOT
         for k, (dy_, L, Wd, h0) in enumerate([(2.6, 5.4, 2.4, 0.86), (8.0, 4.2, 1.9, 0.72), (13.5, 3.2, 1.4, 0.58), (18.5, 2.3, 1.0, 0.44)]):
             sx = tx + side * 1.6 * k + sg * 2.4 * math.sin(0.9 * k + 0.6 * sg) * (k > 0)
