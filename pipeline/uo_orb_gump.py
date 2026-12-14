@@ -114,9 +114,90 @@ def render():
     return Image.fromarray(out, "RGBA")
 
 
+# ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+# "velvet" style: smooth flowing tongues (S-curves), a soft luminous core that melts into the flame, shading across every tongue (hot lit middle -> deep rim), no hard outline.
+# Binary alpha: the coverage of a pixel is turned into colour instead (an edge pixel is mixed with the deep blue of the rim), so the edge reads as soft on a dark ground.
+VR = 7.0                    # px, radius of the luminous core
+
+
+def _smooth(a, b, x):
+    x = np.clip((x - a) / (b - a), 0, 1)
+    return x * x * (3 - 2 * x)
+
+
+VELVET = [(0.0, (3, 8, 70)), (0.15, (6, 22, 150)), (0.35, (12, 60, 225)), (0.55, (34, 130, 255)), (0.75, (110, 210, 255)), (0.90, (190, 240, 255)), (1.0, (240, 252, 255))]
+
+
+def vramp(v):
+    v = np.clip(v, 0, 1); out = np.zeros(v.shape + (3,))
+    for (p0, c0), (p1, c1) in zip(VELVET, VELVET[1:]):
+        m = (v >= p0) & (v <= p1); k = ((v - p0) / (p1 - p0))[m][:, None]
+        out[m] = np.array(c0) * (1 - k) + np.array(c1) * k
+    return out
+
+
+def render_velvet():
+    SSv = 8
+    shape = (H * SSv, W * SSv)
+    yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
+    x = (xx + 0.5) / SSv - FIST[0]; y = FIST[1] - (yy + 0.5) / SSv
+    # flowing tongues: (axis x as a function of t, height, width at the belly, tip sharpness). A main teardrop with an S-curve and two slender wisps that bow outwards and come back in
+    sin = np.sin; pi = math.pi
+    tongues = [(lambda t: 3.2 * sin(2.0 * pi * t * 0.85 + 0.4) * _smooth(0, 0.7, t) - 0.6 * t, 42, 7.8, 1.25),
+               (lambda t: -5.6 - 4.2 * sin(pi * np.clip(t, 0, 1) * 0.95) + 6.5 * t ** 2, 30, 3.9, 1.5),
+               (lambda t: 6.0 + 4.6 * sin(pi * np.clip(t, 0, 1) * 0.95) - 7.5 * t ** 2, 34, 4.2, 1.5),
+               (lambda t: -2.8 + 2.5 * sin(2.4 * pi * np.clip(t, 0, 1)) , 22, 3.0, 1.6)]
+    heat = np.zeros(shape); cov = np.zeros(shape)
+    for axf, top, wb, tip in tongues:
+        t = (y + 4.5) / top                                              # 0 at the root (a little below the fist centre), 1 at the tip
+        tc = np.clip(t, 0, 1)
+        axis = axf(tc)
+        w = wb * _smooth(0.0, 0.26, tc) * (1 - tc) ** tip + 1e-3          # round belly, a long needle tip
+        u = np.abs(x - axis) / w                                          # 0 on the axis, 1 at the edge
+        ins = (u < 1) & (t > 0) & (t < 1)
+        uc = np.clip(u, 0, 1)
+        # shading across the tongue: lit in the middle, falling smoothly to a deep rim; hotter near the root, cooler to the tip; a soft bright ridge on the lit (left) side
+        lit = (1 - uc ** 1.5) * (1 - 0.70 * tc ** 0.85)
+        ridge = np.exp(-(((x - axis) / w + 0.30) / 0.24) ** 2) * 0.24 * (1 - tc) ** 1.1
+        h = np.clip(lit + ridge, 0, 1)
+        upd = ins & (h > heat)
+        heat = np.where(upd, h, heat); cov = np.maximum(cov, ins.astype(float))
+    # luminous core: a soft sphere that melts into the flame: bright top (merges with the flame), the lower rim a little darker = the volume; no ring, no dot
+    r = np.hypot(x, y); core = r < VR
+    nz = np.sqrt(np.clip(1 - (r / VR) ** 2, 0, 1))
+    ch = np.clip(0.34 + 0.52 * nz ** 1.0 + 0.30 * np.clip(y / VR + 0.2, 0, 1) * (1 - nz) + 0.10 * ((-x * 0.5 + y * 0.6) / VR), 0, 1)
+    heat = np.where(core, np.maximum(heat, ch), heat); cov = np.maximum(cov, core.astype(float))
+    rgb = vramp(heat)
+    # supersampled coverage and premultiplied colour
+    A = cov.reshape(H, SSv, W, SSv).mean((1, 3)); cnt = np.maximum(cov.reshape(H, SSv, W, SSv).sum((1, 3)), 1)
+    C = (rgb * cov[..., None]).reshape(H, SSv, W, SSv, 3).sum((1, 3)) / cnt[..., None]
+    out = np.zeros((H, W, 4), np.uint8); on = A >= 0.34
+    rim = np.array([4, 14, 96])
+    edge = np.clip((A - 0.34) / 0.5, 0, 1)[..., None]                    # a pixel covered only partly is mixed with the deep rim colour: a soft edge without alpha
+    Cm = C * edge + rim * (1 - edge) * 0.9 + C * (1 - edge) * 0.1
+    out[on, :3] = q5(Cm[on]); out[on, 3] = 255
+    # delicate halo: only close to the flame, a fine low-density dither of the deep blue, fading with the distance
+    rng = np.random.RandomState(11)
+    py, px = np.mgrid[0:H, 0:W]
+    ddx = px + 0.5 - FIST[0]; ddy = FIST[1] - (py + 0.5)
+    dist = np.hypot(ddx * 0.85, np.where(ddy > 0, (ddy - 6) * 0.45, ddy * 1.0))
+    dens = np.clip(1 - (dist - 5.5) / 13.0, 0, 1) ** 2.4 * 0.20
+    halo = (~on) & (dens > rng.rand(H, W))
+    sh = np.clip(1 - dist / 16.0, 0, 1)[halo][:, None] ** 1.3
+    out[halo, :3] = q5(np.array([3, 12, 85]) * (1 - sh) + np.array([18, 70, 200]) * sh); out[halo, 3] = 255
+    # a few sparks drifting up on a gentle curve
+    for k in range(14):
+        u = rng.rand() ** 1.1
+        sx = FIST[0] + 3.0 * math.sin(u * 5 + k) + rng.normal(0, 1.5 + 4 * u); sy = FIST[1] - 6 - u * 52 + rng.uniform(-2, 2)
+        ix, iy = int(sx), int(sy); c = q5(vramp(np.array([0.82 - 0.45 * u]))[0])
+        if 0 <= ix < W and 0 <= iy < H and out[iy, ix, 3] == 0:
+            out[iy, ix, :3] = c; out[iy, ix, 3] = 255
+    return Image.fromarray(out, "RGBA")
+
+
 if __name__ == "__main__":
-    od = sys.argv[1]; os.makedirs(od, exist_ok=True)
-    g = render(); g.save(os.path.join(od, "UO_Orb_gump.png"))
+    od = [a for a in sys.argv[1:] if not a.startswith("--")][0]; os.makedirs(od, exist_ok=True)
+    g = (render() if "--filament" in sys.argv else render_velvet()); g.save(os.path.join(od, "UO_Orb_gump.png"))
     body = Image.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs", "paperdoll", "paperdoll_male_0xc.png")).convert("RGBA")
     bg = Image.new("RGBA", body.size, (30, 30, 40, 255)); bg.alpha_composite(body); bg.alpha_composite(g)
     bg.resize((W * 3, H * 3), Image.NEAREST).save(os.path.join(od, "UO_Orb_gump_preview.png"))
