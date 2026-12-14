@@ -187,20 +187,23 @@ def render_velvet():
         wdt = Wd * np.sin(np.pi * np.clip(u, 0, 1) ** 0.7) ** 0.9 * np.clip(u, 0, 1) ** 0.25
         ins = (u > 0) & (u < 1) & (np.abs(n_) < wdt / 2)
         return ins, np.clip(h0 * (0.55 + 0.45 * np.clip(u, 0, 1)) * (1 - 0.35 * np.abs(n_) / np.maximum(wdt / 2, 1e-3)), 0, 1)
+    from scipy.ndimage import distance_transform_edt
+    near = distance_transform_edt(~(cov > 0)) / SSv < 1.6                # sparks keep a gap of ~1.6 px to the flame: they read as separate embers, not as a blob at the tip
     tips = [(tongues[0], 0.0, 1), (tongues[1], -0.9, -1), (tongues[2], 0.9, 1)]
     for tg_, side, sg in tips:
         axf, top, wb, tip = tg_[:4]
         tx, ty = float(axf(1.0)), top - ROOT
-        for k, (dy_, L, Wd, h0) in enumerate([(2.6, 5.4, 2.4, 0.86), (8.0, 4.2, 1.9, 0.72), (13.5, 3.2, 1.4, 0.58), (18.5, 2.3, 1.0, 0.44)]):
+        for k, (dy_, L, Wd, h0) in enumerate([(4.6, 5.0, 2.3, 0.86), (10.0, 4.0, 1.8, 0.72), (15.0, 3.0, 1.4, 0.58), (19.8, 2.2, 1.0, 0.44)]):
             sx = tx + side * 1.6 * k + sg * 2.4 * math.sin(0.9 * k + 0.6 * sg) * (k > 0)
             ex, ey = ex_prev = (sx, ty + dy_)
             nx = tx + side * 1.6 * (k + 0.3) + sg * 2.4 * math.sin(0.9 * (k + 0.3) + 0.6 * sg)
             ang = math.atan2(1.0, (nx - sx) / 0.3 * 0.12 + 1e-6 * 0)         # mostly upward, leaning a little along the stream
             ins, h = ember(sx, ey, math.atan2(1.0, 0.25 * (side + 0.3 * sg)), L, Wd, h0)
+            ins = ins & ~near
             upd = ins & (h > heat) | (ins & (cov == 0))
             heat = np.where(upd, h, heat); cov = np.maximum(cov, ins.astype(float))
     for cx, cy, sz, h0 in [(-12.5, 25.0, 3.2, 0.78), (11.5, 33.0, 2.6, 0.68), (-8.5, 43.0, 2.0, 0.52)]:
-        arm = (np.abs(x - cx) < 0.55) & (np.abs(y - cy) < sz) | (np.abs(y - cy) < 0.55) & (np.abs(x - cx) < sz * 0.8)
+        arm = ((np.abs(x - cx) < 0.55) & (np.abs(y - cy) < sz) | (np.abs(y - cy) < 0.55) & (np.abs(x - cx) < sz * 0.8)) & ~near
         dd = np.hypot(x - cx, y - cy)
         h = np.clip(h0 * (1 - 0.5 * dd / sz), 0, 1)
         heat = np.where(arm, h, heat); cov = np.maximum(cov, arm.astype(float))
