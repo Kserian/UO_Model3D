@@ -143,32 +143,61 @@ def render_velvet():
     x = (xx + 0.5) / SSv - FIST[0]; y = FIST[1] - (yy + 0.5) / SSv
     # flowing tongues: (axis x as a function of t, height, width at the belly, tip sharpness). A main teardrop with an S-curve and two slender wisps that bow outwards and come back in
     sin = np.sin; pi = math.pi
-    tongues = [(lambda t: 3.2 * sin(2.0 * pi * t * 0.85 + 0.4) * _smooth(0, 0.7, t) - 0.6 * t, 42, 7.8, 1.25),
-               (lambda t: -5.6 - 4.2 * sin(pi * np.clip(t, 0, 1) * 0.95) + 6.5 * t ** 2, 30, 3.9, 1.5),
-               (lambda t: 6.0 + 4.6 * sin(pi * np.clip(t, 0, 1) * 0.95) - 7.5 * t ** 2, 34, 4.2, 1.5),
-               (lambda t: -2.8 + 2.5 * sin(2.4 * pi * np.clip(t, 0, 1)) , 22, 3.0, 1.6)]
+    ROOT = 7.5                  # px below the fist centre where the tongues start: the round belly covers the fist
+    tongues = [(lambda t: 3.2 * sin(2.0 * pi * t * 0.85 + 0.4) * _smooth(0, 0.7, t) - 0.6 * t, 45, 8.6, 1.25),
+               (lambda t: -5.6 - 4.2 * sin(pi * np.clip(t, 0, 1) * 0.95) + 6.5 * t ** 2, 33, 4.2, 1.5),
+               (lambda t: 6.0 + 4.6 * sin(pi * np.clip(t, 0, 1) * 0.95) - 7.5 * t ** 2, 37, 4.5, 1.5),
+               (lambda t: -2.8 + 2.5 * sin(2.4 * pi * np.clip(t, 0, 1)) , 25, 3.3, 1.6)]
     heat = np.zeros(shape); cov = np.zeros(shape)
     for axf, top, wb, tip in tongues:
-        t = (y + 4.5) / top                                              # 0 at the root (a little below the fist centre), 1 at the tip
+        t = (y + ROOT) / top                                              # 0 at the root (a little below the fist centre), 1 at the tip
         tc = np.clip(t, 0, 1)
         axis = axf(tc)
-        w = wb * _smooth(0.0, 0.26, tc) * (1 - tc) ** tip + 1e-3          # round belly, a long needle tip
+        bt = 0.24                                                         # the belly is a round bulb up to bt, then a long needle tip
+        bulb = np.sqrt(np.clip(1 - (1 - np.clip(tc / bt, 0, 1)) ** 2, 0, 1))
+        w = wb * np.where(tc < bt, bulb, ((1 - tc) / (1 - bt)) ** tip) + 1e-3
         u = np.abs(x - axis) / w                                          # 0 on the axis, 1 at the edge
         ins = (u < 1) & (t > 0) & (t < 1)
         uc = np.clip(u, 0, 1)
         # shading across the tongue: lit in the middle, falling smoothly to a deep rim; hotter near the root, cooler to the tip; a soft bright ridge on the lit (left) side
         lit = (1 - uc ** 1.5) * (1 - 0.70 * tc ** 0.85)
         ridge = np.exp(-(((x - axis) / w + 0.30) / 0.24) ** 2) * 0.24 * (1 - tc) ** 1.1
-        h = np.clip(lit + ridge, 0, 1)
+        h = np.clip(np.maximum(lit + ridge, 0.16), 0, 1)                  # never black: the deepest part of a tongue is deep blue
         upd = ins & (h > heat)
         heat = np.where(upd, h, heat); cov = np.maximum(cov, ins.astype(float))
-    # luminous core: a soft sphere that melts into the flame: bright top (merges with the flame), the lower rim a little darker = the volume; no ring, no dot
-    r = np.hypot(x, y); core = r < VR
-    nz = np.sqrt(np.clip(1 - (r / VR) ** 2, 0, 1))
-    ch = np.clip(0.34 + 0.52 * nz ** 1.0 + 0.30 * np.clip(y / VR + 0.2, 0, 1) * (1 - nz) + 0.10 * ((-x * 0.5 + y * 0.6) / VR), 0, 1)
-    heat = np.where(core, np.maximum(heat, ch), heat); cov = np.maximum(cov, core.astype(float))
+    # the round base: a ball that is part of the flame (same heat ramp, it only continues the flame downwards), big enough to hide the fist completely
+    BR = 8.4
+    rr = np.hypot(x, y + 0.5); ball = rr < BR
+    bh = np.clip(0.97 * (1 - (rr / BR) ** 2.3) ** 0.85 + 0.10 * np.clip((y + 0.5) / BR, -1, 1) + 0.14, 0, 1)    # hot centre, falling to a deep rim, a little lighter on top where it merges with the flame
+    heat = np.where(ball, np.maximum(heat, bh), heat); cov = np.maximum(cov, ball.astype(float))
+    # the base of the flame is one body with it: a soft hot glow at the root (no separate ball, no rim), the belly of the main tongue is round
+    heat = np.maximum(heat, 0.96 * np.exp(-((x / 6.8) ** 2 + ((y + 1.5) / 7.4) ** 2)) * (cov > 0))
+    # sparks: little flame-shaped embers that leave the tips of the tongues in curving streams, smaller and dimmer the farther they go; two small four-point sparkles
+    def ember(cx, cy, ang, L, Wd, h0):
+        dx, dy = x - cx, y - cy
+        s_ = dx * math.cos(ang) + dy * math.sin(ang)                      # along the direction of travel (ang = direction the ember points to)
+        n_ = -dx * math.sin(ang) + dy * math.cos(ang)
+        u = s_ / L + 0.5                                                  # 0 tail .. 1 head
+        wdt = Wd * np.sin(np.pi * np.clip(u, 0, 1) ** 0.7) ** 0.9 * np.clip(u, 0, 1) ** 0.25
+        ins = (u > 0) & (u < 1) & (np.abs(n_) < wdt / 2)
+        return ins, np.clip(h0 * (0.55 + 0.45 * np.clip(u, 0, 1)) * (1 - 0.35 * np.abs(n_) / np.maximum(wdt / 2, 1e-3)), 0, 1)
+    tips = [(tongues[0], 0.0, 1), (tongues[1], -0.9, -1), (tongues[2], 0.9, 1)]
+    for (axf, top, wb, tip), side, sg in tips:
+        tx, ty = float(axf(1.0)), top - ROOT
+        for k, (dy_, L, Wd, h0) in enumerate([(2.6, 5.4, 2.4, 0.86), (8.0, 4.2, 1.9, 0.72), (13.5, 3.2, 1.4, 0.58), (18.5, 2.3, 1.0, 0.44)]):
+            sx = tx + side * 1.6 * k + sg * 2.4 * math.sin(0.9 * k + 0.6 * sg) * (k > 0)
+            ex, ey = ex_prev = (sx, ty + dy_)
+            nx = tx + side * 1.6 * (k + 0.3) + sg * 2.4 * math.sin(0.9 * (k + 0.3) + 0.6 * sg)
+            ang = math.atan2(1.0, (nx - sx) / 0.3 * 0.12 + 1e-6 * 0)         # mostly upward, leaning a little along the stream
+            ins, h = ember(sx, ey, math.atan2(1.0, 0.25 * (side + 0.3 * sg)), L, Wd, h0)
+            upd = ins & (h > heat) | (ins & (cov == 0))
+            heat = np.where(upd, h, heat); cov = np.maximum(cov, ins.astype(float))
+    for cx, cy, sz, h0 in [(-12.5, 25.0, 3.2, 0.78), (11.5, 33.0, 2.6, 0.68), (-8.5, 43.0, 2.0, 0.52)]:
+        arm = (np.abs(x - cx) < 0.55) & (np.abs(y - cy) < sz) | (np.abs(y - cy) < 0.55) & (np.abs(x - cx) < sz * 0.8)
+        dd = np.hypot(x - cx, y - cy)
+        h = np.clip(h0 * (1 - 0.5 * dd / sz), 0, 1)
+        heat = np.where(arm, h, heat); cov = np.maximum(cov, arm.astype(float))
     rgb = vramp(heat)
-    # supersampled coverage and premultiplied colour
     A = cov.reshape(H, SSv, W, SSv).mean((1, 3)); cnt = np.maximum(cov.reshape(H, SSv, W, SSv).sum((1, 3)), 1)
     C = (rgb * cov[..., None]).reshape(H, SSv, W, SSv, 3).sum((1, 3)) / cnt[..., None]
     out = np.zeros((H, W, 4), np.uint8); on = A >= 0.34
@@ -176,22 +205,6 @@ def render_velvet():
     edge = np.clip((A - 0.34) / 0.5, 0, 1)[..., None]                    # a pixel covered only partly is mixed with the deep rim colour: a soft edge without alpha
     Cm = C * edge + rim * (1 - edge) * 0.9 + C * (1 - edge) * 0.1
     out[on, :3] = q5(Cm[on]); out[on, 3] = 255
-    # delicate halo: only close to the flame, a fine low-density dither of the deep blue, fading with the distance
-    rng = np.random.RandomState(11)
-    py, px = np.mgrid[0:H, 0:W]
-    ddx = px + 0.5 - FIST[0]; ddy = FIST[1] - (py + 0.5)
-    dist = np.hypot(ddx * 0.85, np.where(ddy > 0, (ddy - 6) * 0.45, ddy * 1.0))
-    dens = np.clip(1 - (dist - 5.5) / 13.0, 0, 1) ** 2.4 * 0.20
-    halo = (~on) & (dens > rng.rand(H, W))
-    sh = np.clip(1 - dist / 16.0, 0, 1)[halo][:, None] ** 1.3
-    out[halo, :3] = q5(np.array([3, 12, 85]) * (1 - sh) + np.array([18, 70, 200]) * sh); out[halo, 3] = 255
-    # a few sparks drifting up on a gentle curve
-    for k in range(14):
-        u = rng.rand() ** 1.1
-        sx = FIST[0] + 3.0 * math.sin(u * 5 + k) + rng.normal(0, 1.5 + 4 * u); sy = FIST[1] - 6 - u * 52 + rng.uniform(-2, 2)
-        ix, iy = int(sx), int(sy); c = q5(vramp(np.array([0.82 - 0.45 * u]))[0])
-        if 0 <= ix < W and 0 <= iy < H and out[iy, ix, 3] == 0:
-            out[iy, ix, :3] = c; out[iy, ix, 3] = 255
     return Image.fromarray(out, "RGBA")
 
 
