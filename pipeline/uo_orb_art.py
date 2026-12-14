@@ -1,4 +1,4 @@
-"""Backpack art (item art, 44x44) of the orb: a glass-like ball with swirling patterns inside, no flames, in every colour of uo_orb.py.
+"""Backpack art (item art, 34x34) of the orb: a glass-like ball with swirling patterns inside, no flames, in every colour of uo_orb.py.
 
     python uo_orb_art.py OUT_DIR [--color=<name>]      -> OUT_DIR/<colour>/UO_Orb_art_<colour>.png for every colour (or one)
 Binary alpha (a 1555 art has no soft alpha): the rim is a darker version of the ramp. The colour ramp is the one of the gump (uo_orb_gump.colour_stops)."""
@@ -9,9 +9,9 @@ from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import uo_orb_gump as G
 
-SIZE = 44
-R = 19.5                   # px, radius of the ball
-CX, CY = 22.0, 22.4        # centre (a little low: the highlight and the rim light need room above)
+SIZE = 34
+R = 15.0                   # px, radius of the ball (34 px canvas; 44 / R 19.5 was too big in the backpack)
+CX, CY = 17.0, 17.3        # centre (a little low: the highlight and the rim light need room above)
 SS = 12
 
 
