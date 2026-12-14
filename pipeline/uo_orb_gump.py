@@ -128,15 +128,43 @@ def _smooth(a, b, x):
 VELVET = [(0.0, (3, 8, 70)), (0.15, (6, 22, 150)), (0.35, (12, 60, 225)), (0.55, (34, 130, 255)), (0.75, (110, 210, 255)), (0.90, (190, 240, 255)), (1.0, (240, 252, 255))]
 
 
+RIM = (4, 14, 96)           # colour an edge pixel is mixed with (deepest blue of the ramp)
+
+
+def colour_stops(color):
+    """the blue ramp (VELVET, RIM) in another colour: every stop goes through the same lookup as the recoloured .vd (uo_recolor.py: the position on the orb ramp is kept, the palette is changed)"""
+    if color == "blue":
+        return VELVET, RIM
+    import uo_recolor as R
+    pal = R.palettes("uo_orb.py")
+    cols = np.array([c for _, c in VELVET] + [RIM], np.uint8)[None]
+    px = np.concatenate([cols, np.full(cols.shape[:2] + (1,), 255, np.uint8)], -1)
+    new = R.recolor(px, "orb", pal[color], pal["blue"])[0, :, :3]
+    stops = []
+    core = R.recolor(np.array([[[64, 204, 255, 255]]], np.uint8), "orb", pal[color], pal["blue"])[0, 0, :3].astype(float)   # the palette core (the brightest orb colour)
+    hot = 0.45 if color.startswith("dark_") else 0.9                                  # how far the hottest stops go towards white (a dark colour stays dark)
+    for i, (p, c) in enumerate(VELVET):
+        n = new[i].astype(float)
+        if c[0] > 64:                                                                  # the white-hot part of the blue ramp (red channel above the orb core): the same share of white
+            w = min(1.0, (c[0] - 64) / 191.0) * hot
+            n = core + (255 - core) * w
+        stops.append((p, tuple(int(v) for v in n)))
+    return stops, tuple(int(v) for v in new[-1])
+
+
+STOPS = [VELVET]
+
+
 def vramp(v):
     v = np.clip(v, 0, 1); out = np.zeros(v.shape + (3,))
-    for (p0, c0), (p1, c1) in zip(VELVET, VELVET[1:]):
+    for (p0, c0), (p1, c1) in zip(STOPS[0], STOPS[0][1:]):
         m = (v >= p0) & (v <= p1); k = ((v - p0) / (p1 - p0))[m][:, None]
         out[m] = np.array(c0) * (1 - k) + np.array(c1) * k
     return out
 
 
-def render_velvet():
+def render_velvet(color="blue"):
+    STOPS[0], rim_c = colour_stops(color)
     SSv = 8
     shape = (H * SSv, W * SSv)
     yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
@@ -211,7 +239,7 @@ def render_velvet():
     A = cov.reshape(H, SSv, W, SSv).mean((1, 3)); cnt = np.maximum(cov.reshape(H, SSv, W, SSv).sum((1, 3)), 1)
     C = (rgb * cov[..., None]).reshape(H, SSv, W, SSv, 3).sum((1, 3)) / cnt[..., None]
     out = np.zeros((H, W, 4), np.uint8); on = A >= 0.34
-    rim = np.array([4, 14, 96])
+    rim = np.array(rim_c)
     edge = np.clip((A - 0.34) / 0.5, 0, 1)[..., None]                    # a pixel covered only partly is mixed with the deep rim colour: a soft edge without alpha
     Cm = C * edge + rim * (1 - edge) * 0.9 + C * (1 - edge) * 0.1
     out[on, :3] = q5(Cm[on]); out[on, 3] = 255
@@ -220,6 +248,16 @@ def render_velvet():
 
 if __name__ == "__main__":
     od = [a for a in sys.argv[1:] if not a.startswith("--")][0]; os.makedirs(od, exist_ok=True)
+    colors = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--color=")]
+    if "--all" in sys.argv:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import uo_recolor
+        colors = list(uo_recolor.palettes("uo_orb.py"))
+    for c in colors:                                             # one gump per colour: OUT_DIR/<colour>/UO_Orb_gump_<colour>.png
+        os.makedirs(os.path.join(od, c), exist_ok=True)
+        render_velvet(c).save(os.path.join(od, c, "UO_Orb_gump_%s.png" % c))
+    if colors:
+        sys.exit()
     g = (render() if "--filament" in sys.argv else render_velvet()); g.save(os.path.join(od, "UO_Orb_gump.png"))
     body = Image.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs", "paperdoll", "paperdoll_male_0xc.png")).convert("RGBA")
     bg = Image.new("RGBA", body.size, (30, 30, 40, 255)); bg.alpha_composite(body); bg.alpha_composite(g)
